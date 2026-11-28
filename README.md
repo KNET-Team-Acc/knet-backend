@@ -305,7 +305,7 @@ La cuenta admin es de gestión, no de asistente: `POST /api/me/registrations/:id
 | PATCH / DELETE | `/api/admin/events/:id/sessions/:sid` | Editar (sin cambiar el día) o quitar una charla |
 | GET / POST | `/api/admin/events/:id/missions` | `{ type: presencial\|networking\|contenido\|quiz, title, condition?, xp (10–500) }` → misión `kind: "event"` para los inscritos |
 | PATCH / DELETE | `/api/admin/events/:id/missions/:code` | Editar o quitar una misión |
-| GET | `/api/admin/events/:id/registrations` | Inscritos (`?limit=50&offset=0`, máx. 200): `{ total, capacity, full, registrations: [{ userId, name, email, role, company, industry, createdAt }] }`. Organizer: solo sus eventos (403 `not_owner`) |
+| GET | `/api/admin/events/:id/registrations` | Inscritos (`?limit=50&offset=0`, máx. 200): `{ total, capacity, full, registrations: [{ userId, name, email?, role, company, industry, createdAt }] }`. Organizer: solo sus eventos (403 `not_owner`). `email` solo para el admin (responsable del tratamiento de los datos) |
 | GET | `/api/admin/events/:id/surveys` | Calificaciones: `{ count, avgRating, avgNps, distribution: {1..5}, responses: [{ sessionCode, sessionTitle, rating, answers, comment, createdAt }] }`, sin datos de quién respondió |
 | POST | `/api/admin/events/:id/publish` | Lo publica en `GET /api/events`. 400 `incomplete_event` con `missing[]` si falta un día, una charla, la ficha o la descripción |
 | POST | `/api/admin/events/:id/unpublish` | Vuelve a borrador |

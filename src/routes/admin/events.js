@@ -230,7 +230,8 @@ const pageQuery = (q) => ({
   offset: Math.max(Number.parseInt(q.offset, 10) || 0, 0),
 });
 
-// GET /api/admin/events/:id/registrations?limit=50&offset=0 → quiénes se inscribieron (organizer: solo sus eventos)
+// GET /api/admin/events/:id/registrations?limit=50&offset=0 → quiénes se inscribieron (organizer: solo sus eventos).
+// El correo solo lo recibe el admin, que es el responsable del tratamiento de los datos (Ley 1581)
 router.get("/:id/registrations", async (req, res) => {
   await editable({ query }, req.params.id, req.user);
   const { limit, offset } = pageQuery(req.query);
@@ -243,7 +244,7 @@ router.get("/:id/registrations", async (req, res) => {
   ]);
   res.json({
     eventId: req.params.id, total: ev.total, capacity: ev.capacity ?? null, full: ev.capacity != null && ev.total >= ev.capacity, limit, offset,
-    registrations: rows.map((r) => ({ userId: r.id, name: r.name, email: r.email, role: r.role, company: r.company, industry: r.industry, createdAt: r.created_at })),
+    registrations: rows.map((r) => ({ userId: r.id, name: r.name, ...(isAdmin(req.user) ? { email: r.email } : {}), role: r.role, company: r.company, industry: r.industry, createdAt: r.created_at })),
   });
 });
 

@@ -714,11 +714,15 @@ userId = demoId;
   if (race.join() !== "201,409") { failed++; console.log(`✗ dos inscripciones por la última plaza deberían dar 201 y 409: ${race}`); }
   else console.log("✓ 201/409 POST   /api/me/registrations/:id  carrera por la última plaza");
   const regs = await check("inscritos del evento", "GET", `/api/admin/events/${evId}/registrations?limit=2`);
-  if (regs?.total !== 3 || regs?.capacity !== 3 || regs?.full !== true || regs?.registrations?.length !== 2 || regs.registrations[0].name !== "Smoke Asistente" || !regs.registrations[0].email) {
+  if (regs?.total !== 3 || regs?.capacity !== 3 || regs?.full !== true || regs?.registrations?.length !== 2 || regs.registrations[0].name !== "Smoke Asistente" || "email" in regs.registrations[0]) {
     failed++; console.log(`    ✗ la lista de inscritos no es la esperada: ${JSON.stringify(regs && { t: regs.total, c: regs.capacity, n: regs.registrations?.length })}`);
   }
   const regs2 = await check("inscritos, página 2", "GET", `/api/admin/events/${evId}/registrations?limit=2&offset=2`);
   if (regs2?.registrations?.length !== 1) { failed++; console.log("    ✗ la segunda página debería tener 1 inscrito"); }
+  // El correo solo lo ve el admin (responsable del tratamiento); el organizador no
+  userId = adm;
+  const regsAdm = await check("el admin ve el correo de los inscritos", "GET", `/api/admin/events/${evId}/registrations`);
+  if (!regsAdm?.registrations?.every((r) => /@knet\.local$/.test(r.email ?? ""))) { failed++; console.log("    ✗ el admin debería recibir el correo de cada inscrito"); }
   userId = orgB;
   const regsOther = await check("otro organizador no ve los inscritos", "GET", `/api/admin/events/${evId}/registrations`, undefined, [403]);
   if (regsOther?.error !== "not_owner") { failed++; console.log("    ✗ debería ser not_owner"); }
