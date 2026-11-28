@@ -294,17 +294,19 @@ La cuenta admin es de gestión, no de asistente: `POST /api/me/registrations/:id
 | Método | Ruta | Descripción |
 |---|---|---|
 | GET | `/api/admin/events` | Mis eventos creados con `status` (`draft`\|`published`), `counts` y `owner` (admin: `?all=1` para ver los de todos los organizadores y, al final, los del catálogo con `catalog: true`) |
-| POST | `/api/admin/events` | `{ name, city, venueName?, dateLabel?, lat?, lon?, tags?, industries?, description?, sourceUrl?, organizer? }` → 201 borrador con id `o<9>` |
+| POST | `/api/admin/events` | `{ name, city, venueName?, dateLabel?, lat?, lon?, tags?, industries?, description?, sourceUrl?, organizer?, capacity? }` → 201 borrador con id `o<9>`. `capacity` = aforo (entero ≥ 1 o `null` = sin límite); en `PATCH` no puede quedar por debajo de los inscritos → 409 `capacity_below_registrations` (con `registrations`) |
 | GET / PATCH / DELETE | `/api/admin/events/:id` | Detalle completo (ficha, recinto, días, speakers, charlas y misiones), editar los datos básicos o borrar |
 | PUT | `/api/admin/events/:id/days` | `{ days: ["AAAA-MM-DD", …] }` en orden. Quitar un día borra sus charlas |
 | PUT | `/api/admin/events/:id/info` | `{ info: { tone: [hex, hex], accent, lema, para, formato[], agenda: [[hora, título, detalle]], llevas[] } }` (forma de `EV_INFO`) |
 | PUT | `/api/admin/events/:id/venue` | `{ venue }` con la forma de `VENUES` (zonas, nodos y pasillos); `null` lo quita |
 | GET / POST | `/api/admin/events/:id/speakers` | `{ name, role?, org?, session?, talk?, bio?, tags?, avatar? }`. 409 si el nombre se repite |
 | PATCH / DELETE | `/api/admin/events/:id/speakers/:sid` | Editar o quitar un speaker |
-| GET / POST | `/api/admin/events/:id/sessions` | Charla `{ day, time: "HH:MM", kind: Keynote\|Panel\|Taller\|Charla\|Networking, title, room?, speaker?, tag?, why? }` → `code` = `evento:día:slot` |
+| GET / POST | `/api/admin/events/:id/sessions` | Charla `{ day, time: "HH:MM", kind: Keynote\|Panel\|Taller\|Charla\|Networking, title, room?, speaker?, tag?, tags?, why? }` → `code` = `evento:día:slot`. `tags`: hasta 6 temas, del catálogo o propios (se limpian y no se repiten); `tag` queda como el primero |
 | PATCH / DELETE | `/api/admin/events/:id/sessions/:sid` | Editar (sin cambiar el día) o quitar una charla |
 | GET / POST | `/api/admin/events/:id/missions` | `{ type: presencial\|networking\|contenido\|quiz, title, condition?, xp (10–500) }` → misión `kind: "event"` para los inscritos |
 | PATCH / DELETE | `/api/admin/events/:id/missions/:code` | Editar o quitar una misión |
+| GET | `/api/admin/events/:id/registrations` | Inscritos (`?limit=50&offset=0`, máx. 200): `{ total, capacity, full, registrations: [{ userId, name, email, role, company, industry, createdAt }] }`. Organizer: solo sus eventos (403 `not_owner`) |
+| GET | `/api/admin/events/:id/surveys` | Calificaciones: `{ count, avgRating, avgNps, distribution: {1..5}, responses: [{ sessionCode, sessionTitle, rating, answers, comment, createdAt }] }`, sin datos de quién respondió |
 | POST | `/api/admin/events/:id/publish` | Lo publica en `GET /api/events`. 400 `incomplete_event` con `missing[]` si falta un día, una charla, la ficha o la descripción |
 | POST | `/api/admin/events/:id/unpublish` | Vuelve a borrador |
 
@@ -331,7 +333,9 @@ La cuenta admin es de gestión, no de asistente: `POST /api/me/registrations/:id
 | Método | Ruta | Descripción |
 |---|---|---|
 | GET | `/api/me/registrations` | Eventos en los que estoy inscrito |
-| POST / DELETE | `/api/me/registrations/:eventId` | Inscribirse o cancelar. Los eventos exclusivos exigen el nivel mínimo; los borradores responden 404 |
+| POST / DELETE | `/api/me/registrations/:eventId` | Inscribirse o cancelar. Los eventos exclusivos exigen el nivel mínimo; los borradores responden 404. Con el aforo completo → 409 `event_full` (con `capacity`); volver a inscribirse ya inscrito sigue siendo 200 |
+| POST | `/api/me/surveys/:eventId` | Encuesta de satisfacción `{ rating: 1–5, aspects?: { contenido: 1–5, … }, nps?: 0–10, best?: [..], comment?, sessionCode? }`. Una por evento (o charla); repetirla la reemplaza (201 / 200). Solo inscritos (403 `not_registered`) |
+| GET | `/api/topics` | Temas sugeridos para las charlas, sin sesión (`?q=texto`, `?limit=`): catálogo base + temas de los eventos y charlas publicados |
 | GET | `/api/me/checkins` | Mis check-ins (`?eventId=`) |
 | POST | `/api/me/checkins` | `{ sessionCode: "and:0:2", method?: "qr"\|"nfc"\|"manual" }`: +40 XP. 403 si no está inscrito |
 | GET | `/api/me/missions` | Misiones de mi industria, comunes, grupales y las de los eventos en los que estoy inscrito (`kind: "event"`, con `eventId`), con su estado |

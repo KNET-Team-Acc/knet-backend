@@ -11,6 +11,7 @@ import contactsRouter from "./routes/contacts.js";
 import eventsRouter from "./routes/events.js";
 import healthRouter from "./routes/health.js";
 import meRouter from "./routes/me/index.js";
+import topicsRouter from "./routes/topics.js";
 import totemRouter from "./routes/totem.js";
 import usersRouter from "./routes/users.js";
 import { streamAuthFromQuery } from "./routes/me/stream.js";
@@ -29,6 +30,7 @@ export function createApp() {
   api.use("/events", totemRouter);                              // tótems NFC: X-Totem-Key, sin usuario
   api.use("/events", resolveUser({ optional: true }), eventsRouter); // catálogo: con o sin sesión
   api.use("/contacts", resolveUser({ optional: true }), contactsRouter);
+  api.use("/topics", topicsRouter);                             // temas sugeridos para las charlas (público)
   api.use("/users", usersRouter);                               // foto de perfil pública (la pinta un <img>)
   api.use("/me/stream", streamAuthFromQuery);                   // EventSource: token por query
   api.use("/me", resolveUser(), meRouter);

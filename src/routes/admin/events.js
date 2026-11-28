@@ -8,6 +8,7 @@ import { randomBytes } from "node:crypto";
 import { Router } from "express";
 import { query, tx } from "../../db.js";
 import { HttpError } from "../../lib/http.js";
+import { cleanTopics } from "../../lib/topics.js";
 import { toAdminEvent, toAdminSession, toAdminSpeaker, toMission } from "../../lib/serialize.js";
 import { accountRoleOf } from "../../middleware/roles.js";
 import {
@@ -85,6 +86,7 @@ async function newEventId(db) {
 const COLUMNS = {
   name: "name", city: "city", venueName: "venue_name", dateLabel: "date_label", lat: "lat", lon: "lon",
   tags: "tags", industries: "industries", description: "description", sourceUrl: "source_url", organizer: "organizer",
+  capacity: "capacity",
 };
 
 /* ───────────── Eventos ───────────── */
@@ -105,11 +107,11 @@ router.post("/", async (req, res) => {
     const id = await newEventId(c);
     await c.query(
       `INSERT INTO events (id, name, kind, city, venue_name, date_label, lat, lon, tags, industries, organizer,
-                           source_url, description, owner_id, status, published_at)
-       VALUES ($1, $2, 'real', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'draft', NULL)`,
+                           source_url, description, owner_id, status, published_at, capacity)
+       VALUES ($1, $2, 'real', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'draft', NULL, $14)`,
       [id, body.name, body.city, body.venueName ?? "", body.dateLabel ?? "", body.lat ?? null, body.lon ?? null,
         body.tags ?? [], body.industries ?? [], body.organizer || req.user.company || req.user.name, body.sourceUrl ?? null,
-        body.description ?? "", req.user.id]);
+        body.description ?? "", req.user.id, body.capacity ?? null]);
     return detail(c, id);
   });
   res.status(201).json({ event: ev });
@@ -127,6 +129,13 @@ router.patch("/:id", async (req, res) => {
   await checkIndustries({ query }, body.industries);
   const ev = await tx(async (c) => {
     await editable(c, req.params.id, req.user, { lock: true });
+    // El aforo no puede quedar por debajo de quienes ya se inscribieron (el evento está bloqueado: no entran más mientras tanto)
+    if (body.capacity != null) {
+      const { rows: [r] } = await c.query("SELECT count(*)::int AS n FROM registrations WHERE event_id = $1", [req.params.id]);
+      if (r.n > body.capacity) {
+        throw new HttpError(409, `Ya hay ${r.n} inscritos: el aforo no puede ser menor que ${r.n}`, "capacity_below_registrations", { registrations: r.n });
+      }
+    }
     const sets = [], vals = [req.params.id];
     for (const [k, col] of Object.entries(COLUMNS)) {
       if (body[k] === undefined) continue;
@@ -214,6 +223,52 @@ router.post("/:id/unpublish", async (req, res) => {
   res.json({ event: ev });
 });
 
+/* ───────────── Inscritos y calificaciones (knet-backend#27) ───────────── */
+
+const pageQuery = (q) => ({
+  limit: Math.min(Math.max(Number.parseInt(q.limit, 10) || 50, 1), 200),
+  offset: Math.max(Number.parseInt(q.offset, 10) || 0, 0),
+});
+
+// GET /api/admin/events/:id/registrations?limit=50&offset=0 → quiénes se inscribieron (organizer: solo sus eventos)
+router.get("/:id/registrations", async (req, res) => {
+  await editable({ query }, req.params.id, req.user);
+  const { limit, offset } = pageQuery(req.query);
+  const [{ rows: [ev] }, { rows }] = await Promise.all([
+    query(`SELECT e.capacity, (SELECT count(*) FROM registrations r WHERE r.event_id = e.id)::int AS total
+             FROM events e WHERE e.id = $1`, [req.params.id]),
+    query(`SELECT u.id, u.name, u.email, u.role, u.company, u.industry, r.created_at
+             FROM registrations r JOIN users u ON u.id = r.user_id
+            WHERE r.event_id = $1 ORDER BY r.created_at, u.id LIMIT $2 OFFSET $3`, [req.params.id, limit, offset]),
+  ]);
+  res.json({
+    eventId: req.params.id, total: ev.total, capacity: ev.capacity ?? null, full: ev.capacity != null && ev.total >= ev.capacity, limit, offset,
+    registrations: rows.map((r) => ({ userId: r.id, name: r.name, email: r.email, role: r.role, company: r.company, industry: r.industry, createdAt: r.created_at })),
+  });
+});
+
+// GET /api/admin/events/:id/surveys → calificaciones: media, distribución 1–5 y respuestas (sin datos de quién respondió)
+router.get("/:id/surveys", async (req, res) => {
+  await editable({ query }, req.params.id, req.user);
+  const { limit, offset } = pageQuery(req.query);
+  const [{ rows: [agg] }, { rows: dist }, { rows }] = await Promise.all([
+    query(`SELECT count(*)::int AS count, round(avg(rating)::numeric, 2)::float AS avg,
+                  round(avg((answers->>'nps')::numeric) FILTER (WHERE answers ? 'nps' AND jsonb_typeof(answers->'nps') = 'number'), 1)::float AS nps
+             FROM event_surveys WHERE event_id = $1`, [req.params.id]),
+    query("SELECT rating, count(*)::int AS n FROM event_surveys WHERE event_id = $1 GROUP BY rating", [req.params.id]),
+    query(`SELECT s.session_code, s.rating, s.answers, s.comment, s.updated_at, x.title
+             FROM event_surveys s
+             LEFT JOIN LATERAL (SELECT title FROM sessions WHERE code = s.session_code ORDER BY industry NULLS FIRST LIMIT 1) x ON true
+            WHERE s.event_id = $1 ORDER BY s.updated_at DESC LIMIT $2 OFFSET $3`, [req.params.id, limit, offset]),
+  ]);
+  const distribution = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+  dist.forEach((d) => { distribution[d.rating] = d.n; });
+  res.json({
+    eventId: req.params.id, count: agg.count, avgRating: agg.avg ?? null, avgNps: agg.nps ?? null, distribution, limit, offset,
+    responses: rows.map((r) => ({ sessionCode: r.session_code || null, sessionTitle: r.title ?? null, rating: r.rating, answers: r.answers, comment: r.comment, createdAt: r.updated_at })),
+  });
+});
+
 /* ───────────── Speakers ───────────── */
 
 const SPEAKER_COLS = { name: "name", role: "role", org: "org", session: "session_label", talk: "talk", bio: "bio", tags: "tags", avatar: "avatar" };
@@ -271,7 +326,13 @@ router.delete("/:id/speakers/:sid", async (req, res) => {
 
 /* ───────────── Charlas (sessions genéricas: industry NULL) ───────────── */
 
-const SESSION_COLS = { time: "start_time", kind: "kind", title: "title", room: "room", speaker: "speaker", tag: "tag", why: "why" };
+const SESSION_COLS = { time: "start_time", kind: "kind", title: "title", room: "room", speaker: "speaker", why: "why" };
+/* Temas de una charla: `tags` manda; con solo `tag` (clientes anteriores) es una lista de uno. Devuelve { tag, tags } o null */
+function sessionTopics(b) {
+  if (b.tags !== undefined) { const tags = cleanTopics(b.tags); return { tags, tag: tags[0] ?? null }; }
+  if (b.tag !== undefined) { const tags = cleanTopics(b.tag ? [b.tag] : []); return { tags, tag: tags[0] ?? null }; }
+  return null;
+}
 
 router.get("/:id/sessions", async (req, res) => {
   await editable({ query }, req.params.id, req.user);
@@ -290,11 +351,12 @@ router.post("/:id/sessions", async (req, res) => {
       "SELECT count(*)::int AS n, COALESCE(max(slot) + 1, 0)::int AS next FROM sessions WHERE event_id = $1 AND day_index = $2",
       [req.params.id, b.day]);
     if (m.n >= 24) throw new HttpError(400, "Un día admite hasta 24 charlas");
+    const topics = sessionTopics(b) ?? { tag: null, tags: [] };
     const { rows: [row] } = await c.query(
-      `INSERT INTO sessions (code, event_id, day_index, slot, start_time, kind, title, room, speaker, tag, why, industry)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULL) RETURNING *`,
+      `INSERT INTO sessions (code, event_id, day_index, slot, start_time, kind, title, room, speaker, tag, tags, why, industry)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NULL) RETURNING *`,
       [`${req.params.id}:${b.day}:${m.next}`, req.params.id, b.day, m.next, b.time, b.kind, b.title, b.room ?? "",
-        b.speaker ?? "", b.tag ?? null, b.why ?? null]);
+        b.speaker ?? "", topics.tag, topics.tags, b.why ?? null]);
     return row;
   });
   res.status(201).json({ session: toAdminSession(s) });
@@ -311,6 +373,8 @@ router.patch("/:id/sessions/:sid", async (req, res) => {
       vals.push(b[k]);
       sets.push(`${col} = $${vals.length}`);
     }
+    const topics = sessionTopics(b);
+    if (topics) { vals.push(topics.tag); sets.push(`tag = $${vals.length}`); vals.push(topics.tags); sets.push(`tags = $${vals.length}`); }
     const { rows: [row] } = await c.query(
       `UPDATE sessions SET ${sets.join(", ")} WHERE event_id = $1 AND id = $2 AND industry IS NULL RETURNING *`, vals);
     if (!row) throw new HttpError(404, `No existe la charla ${sid} en este evento`);

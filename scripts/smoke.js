@@ -686,6 +686,91 @@ userId = demoId;
   if (done?.xpAwarded !== 120) { failed++; console.log("    ✗ la misión del evento debería sumar 120 XP"); }
   await check("check-in en una charla creada", "POST", "/api/me/checkins", { sessionCode: `${evId}:0:0` }, [201]);
 
+  // Aforo, bloqueo al llenarse, inscritos, encuestas y varios temas por charla (knet-backend#27)
+  const att2 = await legalUser("Asistente2", "attendee"), att3 = await legalUser("Asistente3", "attendee"), att4 = await legalUser("Asistente4", "attendee");
+  userId = orgA;
+  const cap1 = await check("aforo 1 (ya hay 1 inscrito)", "PATCH", `/api/admin/events/${evId}`, { capacity: 1 });
+  if (cap1?.event?.capacity !== 1 || cap1?.event?.registrations !== 1 || cap1?.event?.full !== true) { failed++; console.log(`    ✗ el evento debería quedar lleno: ${JSON.stringify(cap1?.event && { c: cap1.event.capacity, r: cap1.event.registrations, f: cap1.event.full })}`); }
+  await check("aforo 0 → 400", "PATCH", `/api/admin/events/${evId}`, { capacity: 0 }, [400]);
+  userId = att2;
+  const full = await check("inscribirse con el aforo completo → 409", "POST", `/api/me/registrations/${evId}`, undefined, [409]);
+  if (full?.error !== "event_full" || full?.capacity !== 1) { failed++; console.log("    ✗ debería ser event_full con capacity"); }
+  userId = att;
+  await check("volver a inscribirse ya inscrito (lleno) → 200", "POST", `/api/me/registrations/${evId}`, undefined, [200]);
+  const fullList = await check("el catálogo marca el evento lleno", "GET", "/api/events");
+  const fe = fullList?.events?.find((e) => e.id === evId);
+  if (fe?.full !== true || fe?.capacity !== 1 || fe?.registrations !== 1) { failed++; console.log("    ✗ /api/events debería traer capacity, registrations y full"); }
+  userId = orgA;
+  await check("sin límite de aforo", "PATCH", `/api/admin/events/${evId}`, { capacity: null });
+  userId = att2;
+  await check("inscribirse sin límite", "POST", `/api/me/registrations/${evId}`, undefined, [201]);
+  userId = orgA;
+  const below = await check("aforo menor que los inscritos → 409", "PATCH", `/api/admin/events/${evId}`, { capacity: 1 }, [409]);
+  if (below?.error !== "capacity_below_registrations" || below?.registrations !== 2) { failed++; console.log("    ✗ debería ser capacity_below_registrations con registrations: 2"); }
+  await check("aforo 3", "PATCH", `/api/admin/events/${evId}`, { capacity: 3 });
+  // Dos inscripciones a la vez por la última plaza: solo una entra
+  const regAs = (uid) => fetch(`${BASE}/api/me/registrations/${evId}`, { method: "POST", headers: { "X-User-Id": uid } }).then((r) => r.status);
+  const race = (await Promise.all([regAs(att3), regAs(att4)])).sort();
+  if (race.join() !== "201,409") { failed++; console.log(`✗ dos inscripciones por la última plaza deberían dar 201 y 409: ${race}`); }
+  else console.log("✓ 201/409 POST   /api/me/registrations/:id  carrera por la última plaza");
+  const regs = await check("inscritos del evento", "GET", `/api/admin/events/${evId}/registrations?limit=2`);
+  if (regs?.total !== 3 || regs?.capacity !== 3 || regs?.full !== true || regs?.registrations?.length !== 2 || regs.registrations[0].name !== "Smoke Asistente" || !regs.registrations[0].email) {
+    failed++; console.log(`    ✗ la lista de inscritos no es la esperada: ${JSON.stringify(regs && { t: regs.total, c: regs.capacity, n: regs.registrations?.length })}`);
+  }
+  const regs2 = await check("inscritos, página 2", "GET", `/api/admin/events/${evId}/registrations?limit=2&offset=2`);
+  if (regs2?.registrations?.length !== 1) { failed++; console.log("    ✗ la segunda página debería tener 1 inscrito"); }
+  userId = orgB;
+  const regsOther = await check("otro organizador no ve los inscritos", "GET", `/api/admin/events/${evId}/registrations`, undefined, [403]);
+  if (regsOther?.error !== "not_owner") { failed++; console.log("    ✗ debería ser not_owner"); }
+  userId = att;
+  await check("un asistente no ve los inscritos", "GET", `/api/admin/events/${evId}/registrations`, undefined, [403]);
+
+  // Encuestas: una por persona y evento (o charla); repetirla la actualiza. Solo inscritos.
+  const sv1 = await check("encuesta del evento", "POST", `/api/me/surveys/${evId}`, { rating: 5, aspects: { contenido: 5, ponentes: 4 }, nps: 9, best: ["Las charlas", "El networking"], comment: "Muy útil" }, [201]);
+  if (sv1?.survey?.rating !== 5 || sv1?.survey?.answers?.nps !== 9) { failed++; console.log("    ✗ la encuesta debería guardarse con su NPS"); }
+  const sv1b = await check("repetir la encuesta la actualiza", "POST", `/api/me/surveys/${evId}`, { rating: 4, comment: "Bien <b>" }, [200]);
+  if (sv1b?.survey?.rating !== 4 || sv1b?.survey?.comment !== "Bien b") { failed++; console.log("    ✗ la segunda encuesta debería actualizar la primera (y limpiar < >)"); }
+  await check("encuesta con calificación 6 → 400", "POST", `/api/me/surveys/${evId}`, { rating: 6 }, [400]);
+  await check("encuesta de una charla de otro evento → 404", "POST", `/api/me/surveys/${evId}`, { rating: 3, sessionCode: "and:0:1" }, [404]);
+  userId = att2;
+  await check("encuesta de una charla", "POST", `/api/me/surveys/${evId}`, { rating: 2, sessionCode: `${evId}:0:0`, nps: 3 }, [201]);
+  userId = orgB;
+  const svNoReg = await check("encuesta sin inscripción → 403", "POST", `/api/me/surveys/${evId}`, { rating: 5 }, [403]);
+  if (svNoReg?.error !== "not_registered") { failed++; console.log("    ✗ debería ser not_registered"); }
+  userId = adm;
+  const svs = await check("calificaciones del evento", "GET", `/api/admin/events/${evId}/surveys`);
+  // (repetir la encuesta reemplaza todas sus respuestas: la del asistente ya no tiene NPS)
+  if (svs?.count !== 2 || svs?.avgRating !== 3 || svs?.avgNps !== 3 || svs?.distribution?.[4] !== 1 || svs?.distribution?.[2] !== 1 || svs?.distribution?.[5] !== 0) {
+    failed++; console.log(`    ✗ resumen de calificaciones inesperado: ${JSON.stringify(svs && { c: svs.count, a: svs.avgRating, n: svs.avgNps, d: svs.distribution })}`);
+  }
+  const ses0 = svs?.responses?.find((r) => r.sessionCode === `${evId}:0:0`);
+  if (ses0?.sessionTitle !== "Gobierno de datos en la práctica" || svs?.responses?.some((r) => "userId" in r || "email" in r || "name" in r)) {
+    failed++; console.log("    ✗ las respuestas deberían traer la charla y no los datos de quien respondió");
+  }
+
+  // Varios temas por charla, incluidos propios; `tag` sigue siendo el primero
+  userId = orgA;
+  const st = await check("charla con varios temas", "POST", `/api/admin/events/${evId}/sessions`,
+    { day: 1, time: "15:00", kind: "Charla", title: "Temas cruzados", tags: ["Datos", "Mi tema <propio>", "datos", "  IA  "] }, [201]);
+  if (st?.session?.tags?.join("|") !== "Datos|Mi tema propio|IA" || st?.session?.tag !== "Datos") { failed++; console.log(`    ✗ temas inesperados: ${JSON.stringify(st?.session && { tag: st.session.tag, tags: st.session.tags })}`); }
+  await check("charla con 7 temas → 400", "POST", `/api/admin/events/${evId}/sessions`, { day: 1, time: "16:00", kind: "Charla", title: "Demasiados temas", tags: ["a", "b", "c", "d", "e", "f", "g"] }, [400]);
+  const stOld = await check("editar con `tag` (cliente anterior)", "PATCH", `/api/admin/events/${evId}/sessions/${st.session.id}`, { tag: "Nube" });
+  if (stOld?.session?.tags?.join("|") !== "Nube" || stOld?.session?.tag !== "Nube") { failed++; console.log("    ✗ `tag` solo debería dejar una lista de un tema"); }
+  await check("editar los temas", "PATCH", `/api/admin/events/${evId}/sessions/${st.session.id}`, { tags: ["Gemelos digitales", "Mi tema propio"] });
+  userId = att;
+  const detT = await check("el detalle trae los temas de la charla", "GET", `/api/events/${evId}`);
+  if (detT?.event?.sessions?.find((s) => s.title === "Temas cruzados")?.tags?.length !== 2) { failed++; console.log("    ✗ el detalle debería traer tags"); }
+  const seeded = await check("charla sembrada con tags", "GET", "/api/events/and/sessions?day=0");
+  if (!seeded?.sessions?.every((s) => Array.isArray(s.tags) && (!s.tag || s.tags[0] === s.tag))) { failed++; console.log("    ✗ las charlas sembradas deberían traer tags = [tag]"); }
+  const tp = await check("temas sugeridos", "GET", "/api/topics?q=propio");
+  if (!tp?.topics?.includes("Mi tema propio")) { failed++; console.log("    ✗ /api/topics debería incluir los temas de las charlas publicadas"); }
+  const tpAll = await check("catálogo de temas", "GET", "/api/topics");
+  if (!tpAll?.topics?.includes("Agentes de IA") || new Set(tpAll.topics.map((x) => x.toLowerCase())).size !== tpAll.topics.length) { failed++; console.log("    ✗ el catálogo debería traer la base sin repetidos"); }
+  userId = att2;
+  const delAtt2 = await check("borrar una cuenta borra sus encuestas", "DELETE", "/api/me");
+  if (delAtt2?.deleted?.surveys !== 1) { failed++; console.log(`    ✗ deleted.surveys debería ser 1 (${delAtt2?.deleted?.surveys})`); }
+  for (const id of [att3, att4]) { userId = id; await check("limpiar usuario de prueba", "DELETE", "/api/me"); }
+
   // Admin: ve los eventos de todos los organizadores (con su dueño) y los del catálogo (solo lectura)
   userId = orgB;
   const onlyMine = await check("un organizador con ?all=1 solo ve los suyos", "GET", "/api/admin/events?all=1");

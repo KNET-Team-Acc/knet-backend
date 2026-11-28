@@ -8,7 +8,8 @@ import { toEvent, toMission, toSession } from "../lib/serialize.js";
 const router = Router();
 
 const EVENT_SELECT = `
-  SELECT e.*, COALESCE(d.days, '{}') AS days, (r.user_id IS NOT NULL) AS registered
+  SELECT e.*, COALESCE(d.days, '{}') AS days, (r.user_id IS NOT NULL) AS registered,
+         (SELECT count(*) FROM registrations rc WHERE rc.event_id = e.id)::int AS registrations_count
     FROM events e
     LEFT JOIN LATERAL (SELECT array_agg(date::text ORDER BY day_index) AS days
                          FROM event_days WHERE event_id = e.id) d ON true
