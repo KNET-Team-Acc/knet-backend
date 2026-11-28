@@ -178,7 +178,7 @@ await sql("UPDATE users SET interests = $2 WHERE id = $1", [beto, ["IA generativ
 
 // Avatar (knet-backend#28): cada cuenta guarda y recupera el suyo; lo que no tiene la forma de avatarSVG() → 400
 const avAna = { gender: "mujer", skin: 2, hair: "bob", hairColor: 3, outfit: 1, acc: "gafas", beard: false, frame: "neon" };
-const avBeto = { gender: "hombre", skin: 4, hair: "rapado", hairColor: 0, outfit: 4, acc: "credencial", beard: true };
+const avBeto = { gender: "hombre", skin: 4, hair: "crespo", hairColor: 0, outfit: 4, acc: "credencial", beard: true };
 for (const [id, who, av] of [[ana, "Ana", avAna], [beto, "Beto", avBeto]]) {
   userId = id;
   await check(`${who} guarda su avatar`, "PATCH", "/api/me", { avatar: av });

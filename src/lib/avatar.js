@@ -11,7 +11,7 @@ import { z } from "zod";
 import { HttpError } from "./http.js";
 
 export const AV_GENDERS = ["mujer", "hombre", "neutro"];
-export const AV_HAIRS = ["largo", "bob", "coleta", "corto", "ondulado", "rapado", "afro", "cresta", "trenzas"];
+export const AV_HAIRS = ["largo", "bob", "coleta", "corto", "ondulado", "rapado", "crespo", "afro", "cresta", "trenzas"];
 export const AV_ACCS = ["ninguno", "gafas", "audifonos", "credencial", "gorra", "gafassol", "visor", "pinspeaker"];
 export const AVATAR_MAX_BYTES = 2048;
 
