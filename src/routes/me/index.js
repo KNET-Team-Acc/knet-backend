@@ -15,6 +15,7 @@ import profile from "./profile.js";
 import qr from "./qr.js";
 import registrations from "./registrations.js";
 import stream from "./stream.js";
+import surveys from "./surveys.js";
 
 const router = Router();
 
@@ -35,6 +36,7 @@ router.use("/qr-token", qr);
 router.use("/coffees", coffees);
 router.use("/messages", messages);
 router.use("/dossiers", dossiers);
+router.use("/surveys", surveys);          // encuestas de satisfacción de eventos y charlas
 router.use("/stream", stream);            // Server-Sent Events
 
 export default router;

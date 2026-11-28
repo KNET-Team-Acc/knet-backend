@@ -4,6 +4,7 @@
  * descarta los que no la cumplen (okInfo / okVenue en knetApp.js), así que aquí se exige lo mismo.
  */
 import { z } from "zod";
+import { TOPIC_LEN, TOPIC_MAX } from "../../lib/topics.js";
 
 const txt = (max, min = 0, label = "El texto") =>
   z.string({ error: `${label} debe ser texto` }).trim()
@@ -28,6 +29,9 @@ export const eventFields = {
   description: txt(600, 0, "La descripción"),
   sourceUrl: httpUrl.nullable(),
   organizer: txt(120, 0, "El organizador"),
+  // Aforo (knet-backend#27): null = sin límite
+  capacity: z.number({ error: "El aforo debe ser un número" }).int("El aforo debe ser un número entero")
+    .min(1, "El aforo mínimo es 1").max(100000, "El aforo máximo es 100 000").nullable(),
 };
 
 export const createEventSchema = z.object(eventFields).partial().required({ name: true, city: true }).strict();
@@ -99,6 +103,8 @@ const sessionFields = {
   room: txt(80, 0, "La sala"),
   speaker: txt(120, 0, "El ponente"),
   tag: txt(60, 0, "El tema").nullable(),
+  // Varios temas por charla, del catálogo o propios (knet-backend#27); `tag` sigue siendo el primero
+  tags: z.array(txt(TOPIC_LEN, 1, "Cada tema"), { error: "Envía una lista de temas" }).max(TOPIC_MAX, `Hasta ${TOPIC_MAX} temas por charla`),
   why: txt(200, 0, "La descripción").nullable(),
 };
 export const sessionSchema = z.object({ day: z.number().int().min(0, "El día no es válido"), ...sessionFields })

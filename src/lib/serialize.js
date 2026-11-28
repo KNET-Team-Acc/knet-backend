@@ -56,6 +56,10 @@ export const toEvent = (e, userXp) => ({
   organizer: e.organizer,
   sourceUrl: e.source_url,
   description: e.description,
+  // Aforo (knet-backend#27): null = sin límite; full = ya no admite inscripciones
+  capacity: e.capacity ?? null,
+  registrations: e.registrations_count ?? undefined,
+  full: e.capacity != null && (e.registrations_count ?? 0) >= e.capacity,
   // Creado por un organizador en KNET (panel /api/admin): su agenda y misiones vienen en GET /api/events/:id
   hosted: e.owner_id != null,
 });
@@ -88,6 +92,8 @@ export const toSession = (s) => ({
   title: s.title,
   room: s.room,
   tag: s.tag,
+  // Varios temas (010); las charlas sembradas solo tienen `tag`
+  tags: Array.isArray(s.tags) && s.tags.length ? s.tags : s.tag ? [s.tag] : [],
   why: s.why,
   industry: s.industry,
   speaker: s.speaker || "",
