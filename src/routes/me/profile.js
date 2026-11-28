@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import { pool, query, tx } from "../../db.js";
+import { avatarSchema } from "../../lib/avatar.js";
 import { appendConsent, clientInfo } from "../../lib/consents.js";
 import { HttpError } from "../../lib/http.js";
 import { getScopes } from "../../lib/queries.js";
@@ -33,7 +34,7 @@ const patchSchema = z.object({
   seniority: z.enum(SENIORITY).optional(),
   location: z.string().trim().max(120).optional(),
   interests: z.array(z.string().trim().min(1).max(60)).max(12).optional(),
-  avatar: z.record(z.string(), z.unknown()).nullable().optional(),
+  avatar: avatarSchema.nullable().optional(), // forma de avatarSVG() del frontend (src/lib/avatar.js)
   graphRole: z.enum(GRAPH_ROLES).nullable().optional(),
   // Origen explícito de los campos (p. ej. "mcp" al importar desde LinkedIn). Si se envía,
   // reemplaza el marcado automático como "edited" para esos campos.
@@ -134,6 +135,7 @@ router.delete("/", async (req, res) => {
               (SELECT count(*) FROM messages WHERE sender_id = $1
                   OR connection_id IN (SELECT id FROM connections WHERE user_id = $1 OR peer_user_id = $1))::int AS messages,
               (SELECT count(*) FROM dossiers WHERE user_id = $1)::int AS dossiers,
+              (SELECT count(*) FROM user_photos WHERE user_id = $1)::int AS photos,
               (SELECT count(*) FROM refresh_tokens WHERE user_id = $1)::int AS "refreshTokens"`, [u.id]);
     await appendConsent(c, u.id, "supresion", { details: { motivo: "Solicitud del titular (DELETE /api/me)", borrado: { profile: 1, ...deleted } } }, clientInfo(req));
     await c.query("DELETE FROM users WHERE id = $1", [u.id]);

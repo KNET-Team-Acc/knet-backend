@@ -175,6 +175,78 @@ const realUser = async (name) => (await sql(
   [`smoke.${name.toLowerCase()}.${Date.now()}@knet.local`, `Smoke ${name}`, LEGAL_V])).rows[0].id;
 const ana = await realUser("Ana"), beto = await realUser("Beto"), caro = await realUser("Caro");
 await sql("UPDATE users SET interests = $2 WHERE id = $1", [beto, ["IA generativa", "Datos"]]);
+
+// Avatar (knet-backend#28): cada cuenta guarda y recupera el suyo; lo que no tiene la forma de avatarSVG() → 400
+const avAna = { gender: "mujer", skin: 2, hair: "bob", hairColor: 3, outfit: 1, acc: "gafas", beard: false, frame: "neon" };
+const avBeto = { gender: "hombre", skin: 4, hair: "crespo", hairColor: 0, outfit: 4, acc: "credencial", beard: true };
+for (const [id, who, av] of [[ana, "Ana", avAna], [beto, "Beto", avBeto]]) {
+  userId = id;
+  await check(`${who} guarda su avatar`, "PATCH", "/api/me", { avatar: av });
+}
+for (const [id, who, av] of [[ana, "Ana", avAna], [beto, "Beto", avBeto]]) {
+  userId = id;
+  const me = await check(`${who} lee su avatar`, "GET", "/api/me");
+  if (!isDeepStrictEqual(me?.user?.avatar, av)) { failed++; console.log(`    ✗ el avatar de ${who} no coincide: ${JSON.stringify(me?.user?.avatar)}`); }
+}
+userId = ana;
+await check("avatar con clave desconocida", "PATCH", "/api/me", { avatar: { ...avAna, script: "x" } }, [400]);
+await check("avatar con peinado inexistente", "PATCH", "/api/me", { avatar: { ...avAna, hair: "mohicano" } }, [400]);
+await check("avatar con tono fuera de rango", "PATCH", "/api/me", { avatar: { ...avAna, skin: 9 } }, [400]);
+await check("avatar incompleto", "PATCH", "/api/me", { avatar: { gender: "mujer" } }, [400]);
+await check("avatar con marco inválido", "PATCH", "/api/me", { avatar: { ...avAna, frame: "x".repeat(3000) } }, [400]);
+const avAfter = await check("el avatar inválido no cambió nada", "GET", "/api/me");
+if (!isDeepStrictEqual(avAfter?.user?.avatar, avAna)) { failed++; console.log("    ✗ un avatar inválido no debería modificar el guardado"); }
+
+// Foto de perfil en lugar del avatar: binario WebP/JPEG ≤ 40 KB, validado por magic bytes y dimensiones
+const jpeg = (w, h, pad = 0) => Buffer.concat([
+  Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00]),
+  Buffer.from([0xff, 0xc0, 0x00, 0x11, 0x08, h >> 8, h & 255, w >> 8, w & 255, 0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01]),
+  Buffer.alloc(pad), Buffer.from([0xff, 0xd9])]);
+const webp = (w, h) => {
+  const b = Buffer.alloc(40);
+  b.write("RIFF", 0); b.writeUInt32LE(32, 4); b.write("WEBP", 8); b.write("VP8L", 12); b.writeUInt32LE(20, 16);
+  b[20] = 0x2f; b.writeUInt32LE(((w - 1) | ((h - 1) << 14)) >>> 0, 21);
+  return b;
+};
+async function upload(label, buf, type, ok) {
+  const res = await fetch(`${BASE}/api/me/photo`, { method: "PUT", headers: { "Content-Type": type, "X-User-Id": userId }, body: buf });
+  const json = await res.json().catch(() => null);
+  const pass = ok.includes(res.status);
+  if (!pass) { failed++; console.log("    ", JSON.stringify(json)); }
+  console.log(`${pass ? "✓" : "✗"} ${String(res.status).padEnd(3)} PUT    /api/me/photo  ${label}`);
+  return json;
+}
+userId = ana;
+const up1 = await upload("Ana sube una foto JPEG", jpeg(256, 256), "image/jpeg", [200]);
+const photoUrl = up1?.user?.photoUrl;
+if (!photoUrl?.startsWith(`/api/users/${ana}/photo?v=`) || up1?.user?.photoSource !== "upload") { failed++; console.log(`    ✗ photoUrl debería apuntar a la foto subida: ${photoUrl}`); }
+if (!isDeepStrictEqual(up1?.user?.avatar, avAna)) { failed++; console.log("    ✗ subir una foto no debería borrar el avatar"); }
+const img = await fetch(BASE + photoUrl);
+const imgBytes = Buffer.from(await img.arrayBuffer());
+if (img.status !== 200 || img.headers.get("content-type") !== "image/jpeg" || !imgBytes.equals(jpeg(256, 256)) || !/immutable/.test(img.headers.get("cache-control") || "")) {
+  failed++; console.log(`    ✗ GET de la foto: ${img.status} ${img.headers.get("content-type")} ${img.headers.get("cache-control")}`);
+} else console.log("✓ 200 GET    /api/users/:id/photo  la foto se sirve sin sesión");
+const img304 = await fetch(`${BASE}/api/users/${ana}/photo`, { headers: { "If-None-Match": img.headers.get("etag") } });
+if (img304.status !== 304) { failed++; console.log(`✗ ${img304.status} la foto con If-None-Match debería responder 304`); } else console.log("✓ 304 GET    /api/users/:id/photo  ETag");
+await upload("foto PNG (no permitida)", Buffer.from("89504e470d0a1a0a0000000d49484452", "hex"), "image/png", [400]);
+await upload("texto disfrazado de JPEG", Buffer.from("<svg onload=alert(1)>"), "image/jpeg", [400]);
+await upload("foto de más de 40 KB", jpeg(256, 256, 41_000), "image/jpeg", [413]);
+await upload("foto demasiado pequeña", jpeg(16, 16), "image/jpeg", [400]);
+await upload("foto demasiado grande en píxeles", jpeg(4000, 3000), "image/jpeg", [400]);
+await upload("foto vacía", Buffer.alloc(0), "image/jpeg", [400]);
+const up2 = await upload("Ana la cambia por un WebP", webp(320, 240), "image/webp", [200]);
+if (!up2?.user?.photoUrl || up2.user.photoUrl === photoUrl) { failed++; console.log("    ✗ una foto nueva debería cambiar la v de photoUrl"); }
+const meWithPhoto = await check("GET /api/me con foto", "GET", "/api/me");
+if (meWithPhoto?.user?.photoUrl !== up2?.user?.photoUrl) { failed++; console.log("    ✗ /api/me debería devolver la foto subida"); }
+const noPhoto = await check("Ana quita su foto (vuelve al avatar)", "DELETE", "/api/me/photo");
+if (noPhoto?.user?.photoUrl !== null || noPhoto?.user?.photoSource !== null) { failed++; console.log("    ✗ sin foto, photoUrl debería ser null"); }
+await check("quitar la foto otra vez (idempotente)", "DELETE", "/api/me/photo");
+const gone = await fetch(`${BASE}/api/users/${ana}/photo`);
+if (gone.status !== 404) { failed++; console.log(`✗ ${gone.status} la foto quitada debería dar 404`); } else console.log("✓ 404 GET    /api/users/:id/photo  foto quitada");
+const badId = await fetch(`${BASE}/api/users/no-es-un-uuid/photo`);
+if (badId.status !== 404) { failed++; console.log(`✗ ${badId.status} un id inválido debería dar 404`); }
+await upload("Ana vuelve a subir su foto (se borra con la cuenta)", webp(128, 128), "image/webp", [200]);
+
 // QR dinámico: Beto muestra su código y Ana lo escanea
 userId = beto;
 const qrB = await check("token QR de Beto", "GET", "/api/me/qr-token?eventId=and");
@@ -464,6 +536,10 @@ const { rows: [left] } = await sql(
 if (delAna?.deleted?.coffees !== 1 || delAna?.deleted?.messages !== 4 || left.coffees + left.messages + left.connections !== 0) {
   failed++; console.log(`    ✗ borrar la cuenta debería eliminar sus cafés, mensajes y conexiones: ${JSON.stringify(left)}`);
 }
+const { rows: [photoLeft] } = await sql("SELECT count(*)::int AS n FROM user_photos WHERE user_id = $1", [ana]);
+if (delAna?.deleted?.photos !== 1 || photoLeft.n !== 0) { failed++; console.log(`    ✗ borrar la cuenta debería eliminar su foto (deleted.photos = ${delAna?.deleted?.photos})`); }
+const anaPhoto = await fetch(`${BASE}/api/users/${ana}/photo`);
+if (anaPhoto.status !== 404) { failed++; console.log(`✗ ${anaPhoto.status} la foto de una cuenta borrada debería dar 404`); }
 for (const id of [beto, caro, dani]) { userId = id; await check("limpiar usuario de prueba", "DELETE", "/api/me"); }
 userId = energiaId;
 

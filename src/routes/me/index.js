@@ -10,6 +10,7 @@ import leaderboard from "./leaderboard.js";
 import messages from "./messages.js";
 import missions from "./missions.js";
 import network from "./network.js";
+import photo from "./photo.js";
 import profile from "./profile.js";
 import qr from "./qr.js";
 import registrations from "./registrations.js";
@@ -21,6 +22,7 @@ const router = Router();
 router.use("/consents", consents);
 router.use(requireLegal((req) => req.method === "DELETE" && (req.path === "/" || req.path === "")));
 
+router.use("/photo", photo);              // PUT/DELETE /api/me/photo (foto de perfil en vez del avatar)
 router.use("/", profile);                 // GET/PATCH/DELETE /api/me
 router.use("/registrations", registrations);
 router.use("/checkins", checkins);
