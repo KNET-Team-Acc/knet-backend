@@ -275,6 +275,7 @@ curl -X POST http://localhost:4000/api/me/checkins -H "Content-Type: application
 
 | Método | Ruta | Descripción |
 |---|---|---|
+| GET | `/api/users/:id/photo` | Foto subida por el usuario, sin sesión (la pinta un `<img>`). `ETag` + `Cache-Control: immutable` con el `?v=` vigente. 404 si no tiene. `photoUrl` (en `/api/me`, conexiones y asistentes) ya trae esta ruta, relativa a la API |
 | GET | `/api/events` | Eventos publicados (`?kind=real\|demo\|exclusive`, `?industry=tech`). Incluye `locked`, `registered` y `hosted` (creado por un organizador en el panel) |
 | GET | `/api/events/:id` | Detalle con ficha (`info`), recinto 3D (`venue`) y speakers. Los `hosted` traen además `sessions` (todas las charlas) y `missions`. Un borrador solo lo ven su organizador y los admin |
 | GET | `/api/events/:id/sessions?day=0&industry=tech` | Agenda del día personalizada por industria (la del perfil, o `industry` si se envía), con `why` y `checkedIn` |
@@ -315,7 +316,9 @@ La cuenta admin es de gestión, no de asistente: `POST /api/me/registrations/:id
 | Método | Ruta | Descripción |
 |---|---|---|
 | GET | `/api/me` | Perfil, XP, nivel, permisos, rol de la cuenta (`accountRole`), rol «Soy» del grafo (`graphRole`), estadísticas e inscripciones |
-| PATCH | `/api/me` | Edita `name`, `role`, `company`, `industry`, `seniority`, `location`, `interests`, `avatar`, `graphRole` (`client`\|`expert`\|`speaker`\|`partner`\|`null`) y `scopes` |
+| PATCH | `/api/me` | Edita `name`, `role`, `company`, `industry`, `seniority`, `location`, `interests`, `avatar`, `graphRole` (`client`\|`expert`\|`speaker`\|`partner`\|`null`) y `scopes`. `avatar` = `{ gender: "mujer"\|"hombre"\|"neutro", skin, hairColor, outfit: 0–4, hair, acc, beard, frame? }` (los peinados, accesorios y marcos de `src/lib/avatar.js`, ≤ 2 KB) o `null`; otra forma → 400 |
+| PUT | `/api/me/photo` | Foto de perfil en lugar del avatar: cuerpo binario WebP o JPEG (`Content-Type: image/webp`\|`image/jpeg`), ≤ 40 KB y de 32 a 1024 px por lado. Se valida por su contenido (*magic bytes*), no por el `Content-Type`. 413 `photo_too_large`; 400 `photo_type` / `photo_invalid` / `photo_dimensions`. Máximo 20 subidas cada 10 min. Devuelve `{ user }` con `photoUrl` y `photoSource: "upload"`. El avatar se conserva |
+| DELETE | `/api/me/photo` | Quita la foto subida (idempotente): `photoUrl` vuelve a la de LinkedIn o a `null` |
 | DELETE | `/api/me` | Suprime el perfil, el progreso y las sesiones. Exige Bearer (o `X-User-Id` en desarrollo); las cuentas demo responden 403 `demo_account`. Los consentimientos se conservan desvinculados con un evento `supresion`. Devuelve `{ deleted: { profile, registrations, … }, consentsRetained }` |
 | GET | `/api/me/consents` | Registro de consentimientos, con la verificación de la cadena (`chain.valid`) |
 | POST | `/api/me/consents` | `{ type, documents?, details? }`: agrega un registro (`supresion` solo lo registra el servidor). Una `aceptacion` de `terminos` y `privacidad` actualiza `legalVersion` |
@@ -431,7 +434,7 @@ erDiagram
 
 | Grupo | Tablas |
 |---|---|
-| **Perfil** | `users` (con `password_hash`, `linkedin_sub`, `legal_version`, `email_verified_at`, `photo_url`, `account_role`: `attendee`\|`organizer`\|`admin`, y `graph_role`: rol «Soy» del grafo, `client`\|`expert`\|`speaker`\|`partner` o NULL; `role` es el cargo del perfil), `user_scopes` (permisos MCP) y `consents` (cadena SHA-256, solo inserción) |
+| **Perfil** | `users` (con `password_hash`, `linkedin_sub`, `legal_version`, `email_verified_at`, `photo_url` (LinkedIn), `photo_at` (cuándo se subió la foto; NULL = sin foto), `avatar` (jsonb, ver `PATCH /api/me`), `account_role`: `attendee`\|`organizer`\|`admin`, y `graph_role`: rol «Soy» del grafo, `client`\|`expert`\|`speaker`\|`partner` o NULL; `role` es el cargo del perfil), `user_photos` (foto subida: `bytea` ≤ 40 KB, WebP/JPEG; ~1 000 fotos ≈ 25–40 MB, cabe en el plan gratuito sin almacenamiento externo), `user_scopes` (permisos MCP) y `consents` (cadena SHA-256, solo inserción) |
 | **Sesiones** | `refresh_tokens` (SHA-256 del token y familia de rotación), `oauth_states` (state de LinkedIn, un solo uso) y `auth_handoffs` (código de canje) |
 | **Catálogo** | `industries`, `events` (`owner_id` y `status` `draft`\|`published` para los creados en el panel), `event_days`, `speakers` y `sessions` (`code` = `evento:día:slot`, como en el frontend; `speaker` = ponente) |
 | **Progreso** | `registrations`, `checkins` (con `totem_id` si fue por NFC), `missions` (`kind: "event"` + `event_id` para las de un evento), `mission_progress` y `xp_ledger` (cada XP queda registrado y no se puede sumar dos veces; `users.xp` guarda el total) |
@@ -516,7 +519,8 @@ docker run -p 4000:4000 --env-file .env.production knet-api
 - [ ] Verificación de correo y recuperación de contraseña (requiere un proveedor de correo).
 - [ ] Endpoint de administración para que el Responsable consulte y exporte el registro de consentimientos de todos los usuarios.
 - [ ] Purga controlada de los consentimientos desvinculados al vencer el periodo de retención.
-- [ ] Guardar en la base el chat del Concierge, las notificaciones y las recompensas del avatar.
+- [x] Avatar validado por usuario y foto de perfil subida (`PUT /api/me/photo`).
+- [ ] Guardar en la base el chat del Concierge, las notificaciones y las recompensas reclamadas del avatar (`frames`, `items`; el marco equipado ya va en `avatar.frame`).
 - [ ] Importar cargo y empresa de LinkedIn (requiere productos de LinkedIn fuera de OpenID Connect, solo para partners).
 
 > Las cuentas demo son compartidas, así que `DELETE /api/me` las rechaza a propósito. Con el login real ya no se usan fuera de desarrollo.

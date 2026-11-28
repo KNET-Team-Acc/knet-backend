@@ -1,4 +1,5 @@
 /** Convierte filas snake_case de PostgreSQL en el JSON camelCase de la API. */
+import { photoPath } from "./avatar.js";
 import { levelInfo } from "./levels.js";
 
 export const initialsOf = (n) =>
@@ -21,7 +22,9 @@ export const toUser = (u, scopes) => ({
   avatar: u.avatar,
   fieldSources: u.field_sources,
   linkedinConnected: u.linkedin_connected,
-  photoUrl: u.photo_url ?? null,
+  // Foto subida (GET /api/users/:id/photo, relativa a la API) o, si no hay, la de LinkedIn
+  photoUrl: photoPath(u.id, u.photo_at) ?? u.photo_url ?? null,
+  photoSource: u.photo_at ? "upload" : u.photo_url ? "linkedin" : null,
   emailVerified: Boolean(u.email_verified_at),
   hasPassword: Boolean(u.password_hash),
   legalVersion: u.legal_version ?? null,
@@ -156,6 +159,7 @@ export const toAttendee = (r, viewerId) => ({
   headline: [r.role, r.company].filter(Boolean).join(" · "),
   industry: r.industry,
   graphRole: r.graph_role ?? null,
+  photoUrl: photoPath(r.id, r.photo_at),
   interests: r.interests ?? [],
   connection: r.conn_id ? { id: r.conn_id, status: r.conn_status, direction: directionOf(r.requested_by, viewerId) } : null,
 });
@@ -169,6 +173,7 @@ export const toPeer = (u) => u && ({
   headline: [u.role, u.company].filter(Boolean).join(" · "),
   industry: u.industry,
   graphRole: u.graph_role ?? null,
+  photoUrl: photoPath(u.id, u.photo_at), // solo la subida a KNET (relativa a la API)
   affinity: null,
   matchReason: "",
   interests: Array.isArray(u.interests) ? u.interests : [], // CONN_SELECT ya aplica el permiso «interests»
