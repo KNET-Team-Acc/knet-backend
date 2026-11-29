@@ -45,6 +45,8 @@ jobs:
       - run: npm run smoke
       - run: npm run test:ai
       - run: npm run test:linkedin
+      - run: npm run test:email
+      - run: npm run test:compliance
       - run: npm run test:stream
       - name: Tiempo real con LISTEN/NOTIFY
         run: npm run test:stream

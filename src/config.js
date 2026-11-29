@@ -65,6 +65,23 @@ export const config = {
     requestRateLimit: Number(process.env.CONN_REQUEST_RATE_LIMIT || 20), // solicitudes por usuario y minuto
   },
 
+  // Correo transaccional: verificación de correo y recuperación de contraseña (knet-backend#19).
+  // EMAIL_PROVIDER: resend (API HTTP de Resend) | log (desarrollo: registra que se envió, nunca el token) | none.
+  // Vacío = log en desarrollo y none fuera de él (sin proveedor, /verify y /forgot responden 503 email_unavailable).
+  email: {
+    provider: process.env.EMAIL_PROVIDER || (nodeEnv === "development" ? "log" : "none"),
+    resendApiKey: process.env.RESEND_API_KEY || "",
+    from: process.env.EMAIL_FROM || "KNET <no-reply@knet.local>",
+    // Frontend al que apuntan los enlaces (#verify=… / #reset=…). Vacío = el primer origen de CORS_ORIGIN.
+    appUrl: (process.env.APP_URL || list(process.env.CORS_ORIGIN, "http://localhost:5173")[0]).replace(/\/+$/, ""),
+    verifyTtlMs: durationMs(process.env.EMAIL_VERIFY_TTL, "24h"),
+    resetTtlMs: durationMs(process.env.PASSWORD_RESET_TTL, "30m"),
+    rateLimit: Number(process.env.EMAIL_RATE_LIMIT || 5), // correos por IP cada 15 min (/forgot y reenviar verificación)
+  },
+
+  // Retención del registro de consentimientos de titulares suprimidos antes de poder purgarlos (días).
+  consentRetentionDays: Math.max(Number(process.env.CONSENT_RETENTION_DAYS || 1825), 1),
+
   // LinkedIn (OpenID Connect). Sin client id/secret, /api/auth/linkedin responde 503.
   linkedin: {
     clientId: process.env.LINKEDIN_CLIENT_ID || "",

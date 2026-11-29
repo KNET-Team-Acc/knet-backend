@@ -16,7 +16,10 @@ import {
   checkPassword, compareVersions, hashPassword, issueSession, legalOutdatedError, randomToken, rotateRefreshToken, sha256,
 } from "../lib/auth.js";
 import { appendConsent, clientInfo, LEGAL_DOCS } from "../lib/consents.js";
+import { consumeEmailToken, isPlaceholderEmail, sendTokenEmail, sentRecently } from "../lib/email-tokens.js";
 import { HttpError } from "../lib/http.js";
+import { emailEnabled } from "../lib/mailer.js";
+import { resolveUser } from "../middleware/user.js";
 import { getScopes } from "../lib/queries.js";
 import { toConsent, toUser } from "../lib/serialize.js";
 
@@ -28,6 +31,15 @@ const authLimiter = rateLimit({
   standardHeaders: "draft-8",
   legacyHeaders: false,
   handler: (_req, res) => res.status(429).json({ error: "rate_limited", message: "Demasiados intentos: espera unos minutos" }),
+});
+
+// Correos por IP (recuperar contraseña y reenviar la verificación): más estricto que el de login
+const emailLimiter = rateLimit({
+  windowMs: 15 * 60_000,
+  limit: config.email.rateLimit,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  handler: (_req, res) => res.status(429).json({ error: "rate_limited", message: "Demasiadas solicitudes de correo: espera unos minutos" }),
 });
 
 const email = z.string().trim().toLowerCase().email().max(254);
@@ -49,7 +61,7 @@ async function userPayload(db, u) {
 
 // GET /api/auth/providers → qué métodos de acceso están activos y la versión legal vigente
 router.get("/providers", (_req, res) => {
-  res.json({ password: true, linkedin: linkedinEnabled(), legalVersion: config.legalVersion });
+  res.json({ password: true, linkedin: linkedinEnabled(), email: emailEnabled(), legalVersion: config.legalVersion });
 });
 
 // POST /api/auth/register
@@ -85,7 +97,9 @@ router.post("/register", authLimiter, async (req, res) => {
     const session = await issueSession(c, u.id);
     return { u, consent, session };
   });
-  res.status(201).json({ user: await userPayload(pool, result.u), consent: toConsent(result.consent), ...result.session });
+  // El correo de verificación sale después de confirmar la cuenta: si el proveedor falla, el registro sigue
+  const verificationSent = await sendTokenEmail(pool, result.u, "verify");
+  res.status(201).json({ user: await userPayload(pool, result.u), consent: toConsent(result.consent), verificationSent, ...result.session });
 });
 
 // POST /api/auth/login
@@ -127,6 +141,65 @@ router.post("/exchange", authLimiter, async (req, res) => {
     return { u, h, session: await issueSession(c, u.id) };
   });
   res.json({ user: await userPayload(pool, result.u), created: result.h.created, linkedinScopes: result.h.scopes, ...result.session });
+});
+
+/* ---------- Verificación de correo y recuperación de contraseña ---------- */
+
+const emailToken = z.string().min(20).max(200);
+const requireEmail = () => {
+  if (!emailEnabled()) throw new HttpError(503, "El envío de correos no está configurado", "email_unavailable");
+};
+
+// POST /api/auth/verify { token } → confirma el correo con el enlace que llegó por correo (no necesita sesión:
+// el enlace puede abrirse en otro dispositivo). Token de un solo uso.
+router.post("/verify", authLimiter, async (req, res) => {
+  const { token } = z.object({ token: emailToken }).strict().parse(req.body ?? {});
+  const u = await tx(async (c) => {
+    const userId = await consumeEmailToken(c, token, "verify");
+    if (!userId) throw new HttpError(400, "El enlace de verificación no es válido, caducó o ya se usó", "invalid_token");
+    const { rows: [row] } = await c.query(
+      "UPDATE users SET email_verified_at = COALESCE(email_verified_at, now()) WHERE id = $1 RETURNING *", [userId]);
+    return row;
+  });
+  res.json({ verified: true, user: await userPayload(pool, u) });
+});
+
+// POST /api/auth/verify/resend (con sesión) → reenvía el correo de verificación
+router.post("/verify/resend", emailLimiter, resolveUser(), async (req, res) => {
+  requireEmail();
+  const u = req.user;
+  if (u.email_verified_at) return res.json({ sent: false, alreadyVerified: true });
+  if (u.is_demo || isPlaceholderEmail(u.email)) throw new HttpError(400, "Esta cuenta no tiene un correo que se pueda verificar", "no_email");
+  if (await sentRecently(pool, u.id, "verify")) throw new HttpError(429, "Ya te enviamos un correo hace un momento: revisa tu bandeja", "rate_limited");
+  const sent = await sendTokenEmail(pool, u, "verify");
+  if (!sent) throw new HttpError(503, "No se pudo enviar el correo: inténtalo más tarde", "email_unavailable");
+  res.status(202).json({ sent: true });
+});
+
+// POST /api/auth/forgot { email } → 202 siempre (exista o no la cuenta: no se revela quién tiene cuenta)
+router.post("/forgot", emailLimiter, async (req, res) => {
+  requireEmail();
+  const body = z.object({ email }).strict().parse(req.body ?? {});
+  const { rows: [u] } = await query("SELECT * FROM users WHERE lower(email) = $1 AND NOT is_demo", [body.email]);
+  if (u && !(await sentRecently(pool, u.id, "reset"))) await sendTokenEmail(pool, u, "reset");
+  res.status(202).json({ sent: true, message: "Si el correo tiene una cuenta en KNET, te enviamos un enlace para restablecer la contraseña" });
+});
+
+// POST /api/auth/reset { token, password } → cambia la contraseña, confirma el correo (llegó a esa bandeja)
+// y revoca todas las sesiones abiertas. Después el usuario inicia sesión con la contraseña nueva.
+router.post("/reset", authLimiter, async (req, res) => {
+  const body = z.object({ token: emailToken, password }).strict().parse(req.body ?? {});
+  const hash = await hashPassword(body.password);
+  await tx(async (c) => {
+    const userId = await consumeEmailToken(c, body.token, "reset");
+    if (!userId) throw new HttpError(400, "El enlace para restablecer la contraseña no es válido, caducó o ya se usó", "invalid_token");
+    await c.query(
+      "UPDATE users SET password_hash = $2, email_verified_at = COALESCE(email_verified_at, now()) WHERE id = $1", [userId, hash]);
+    await c.query("UPDATE refresh_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL", [userId]);
+    // Cualquier otro enlace de recuperación pendiente deja de servir
+    await c.query("UPDATE email_tokens SET used_at = now() WHERE user_id = $1 AND purpose = 'reset' AND used_at IS NULL", [userId]);
+  });
+  res.json({ reset: true });
 });
 
 /* ---------- LinkedIn (OAuth 2.0 + OpenID Connect) ---------- */
@@ -229,6 +302,13 @@ router.get("/linkedin/callback", async (req, res) => {
     }
     let created = false;
     if (u) {
+      // Cuenta con contraseña y correo sin verificar que se vincula por el correo verificado de LinkedIn: quien
+      // la creó no demostró ser el dueño del correo (posible «pre-registro» de un tercero). Se le quita la
+      // contraseña y se cierran sus sesiones; el dueño real puede crear una nueva con «Olvidé mi contraseña».
+      if (!u.linkedin_sub && u.password_hash && !u.email_verified_at) {
+        await c.query("UPDATE users SET password_hash = NULL WHERE id = $1", [u.id]);
+        await c.query("UPDATE refresh_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL", [u.id]);
+      }
       // Vincula sin pisar lo que el usuario ya escribió: solo completa lo vacío
       ({ rows: [u] } = await c.query(
         `UPDATE users SET linkedin_sub = $2, linkedin_connected = true,

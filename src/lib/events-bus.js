@@ -10,13 +10,14 @@
  *   conectado a cualquiera. Sin esa opción el bus es local al proceso (suficiente con una instancia).
  *
  * Tipos: connection.request, connection.accepted, connection.removed (solicitud entre usuarios reales rechazada o
- * cancelada: { connectionId, peerUserId, reason }), message.new, coffee.updated.
+ * cancelada: { connectionId, peerUserId, reason }), message.new, coffee.updated, notification.new ({ notification }) y
+ * notification.read ({ ids } o null = todas): el centro de notificaciones de las demás sesiones de la cuenta.
  */
 import { EventEmitter } from "node:events";
 import pg from "pg";
 import { config } from "../config.js";
 
-export const EVENT_TYPES = ["connection.request", "connection.accepted", "connection.removed", "message.new", "coffee.updated"];
+export const EVENT_TYPES = ["connection.request", "connection.accepted", "connection.removed", "message.new", "coffee.updated", "notification.new", "notification.read"];
 const CHANNEL = "knet_events";
 const REPLAY_MAX = 100;
 const REPLAY_TTL_MS = 5 * 60_000;
