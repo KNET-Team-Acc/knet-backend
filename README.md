@@ -528,6 +528,7 @@ flowchart LR
 - **Deploys:** el repositorio está conectado a Vercel. Cada push a `main` despliega producción y cada PR tiene su preview. A mano: `npx vercel deploy --prod`.
 - **Migraciones:** Vercel no las aplica. Las corre `.github/workflows/db-migrate.yml` en cada push a `main` que toque `db/**` (o `src/lib/agenda.js`): `npm run db:migrate` y luego `npm run db:seed` contra Neon, con el secreto `NEON_DATABASE_URL_UNPOOLED` (= `DATABASE_URL_UNPOOLED` de Vercel). También se lanza a mano desde Actions (*Run workflow*).
 - **Variables en Vercel:** `JWT_SECRET`, `AI_API_KEY`, `LINKEDIN_CLIENT_SECRET`, `QR_SECRET` y `TOTEM_SECRET` (sensibles), `TRUST_PROXY=1`, `LEGAL_VERSION`, `CORS_ORIGIN=https://knet-frontend.vercel.app`, `LINKEDIN_CLIENT_ID`, `LINKEDIN_REDIRECT_URI` y el resto de valores de `.env.example`.
+- **Correo (MVP):** `EMAIL_PROVIDER=resend` con `RESEND_API_KEY` (sensible) y `EMAIL_FROM` = `onboarding@resend.dev`, el remitente de pruebas de [Resend](https://resend.com). Sin un dominio verificado, Resend solo entrega a la dirección dueña de la cuenta de Resend, así que **en producción los correos de verificación y recuperación solo le llegan al equipo**; para el resto de destinatarios Resend rechaza el envío (el registro y el inicio de sesión funcionan igual). Es una decisión del MVP: no compramos un dominio. Para abrirlo a todos basta con verificar un dominio propio en Resend (registros DKIM/SPF/MX en su DNS) y cambiar `EMAIL_FROM` en Vercel, sin tocar código.
 - **Límites:** `/api/me/stream` se corta a los 300 s y el cliente reconecta con `Last-Event-ID`. El bus de eventos y los rate limits viven en memoria por instancia.
 
 ### Contenedor (cualquier otra plataforma)
@@ -558,6 +559,7 @@ docker run -p 4000:4000 --env-file .env.production knet-api
 - [x] Docker, CI, despliegue en Vercel + Neon y migraciones automáticas.
 - [x] Roles de organizador y API para crear, configurar y publicar eventos (`/api/admin/*`).
 - [x] Verificación de correo y recuperación de contraseña (Resend por API HTTP; enlaces de un solo uso guardados como SHA-256).
+- [ ] Verificar un dominio propio en Resend para que los correos lleguen a todos los usuarios (hoy, en el MVP, solo a la cuenta del equipo).
 - [x] Endpoint de administración para que el Responsable consulte y exporte el registro de consentimientos de todos los usuarios (`/api/admin/consents`).
 - [x] Purga controlada y auditada de los consentimientos desvinculados al vencer el periodo de retención.
 - [x] Avatar validado por usuario y foto de perfil subida (`PUT /api/me/photo`).
