@@ -7,7 +7,7 @@
  */
 const KEY = "sk-ant-test-key-que-no-debe-filtrarse";
 process.env.AI_API_KEY = KEY;
-process.env.AI_RATE_LIMIT = "12";
+process.env.AI_RATE_LIMIT = "16";
 process.env.AI_TIMEOUT_MS = "5000";
 
 const { createApp } = await import("../src/app.js");
@@ -51,10 +51,12 @@ const BASE = `http://127.0.0.1:${server.address().port}`;
 const { rows: [demo] } = await pool.query("SELECT id, email FROM users WHERE email = 'demo.energia@knet.local'");
 let failed = 0;
 const ok = (cond, label) => { console.log(`${cond ? "✓" : "✗"} ${label}`); if (!cond) failed++; };
-const post = async (path, body) => {
-  const r = await realFetch(BASE + path, { method: "POST", headers: { "Content-Type": "application/json", "X-User-Id": demo.id }, body: JSON.stringify(body) });
+const req = async (method, path, body) => {
+  const r = await realFetch(BASE + path, { method, headers: { "Content-Type": "application/json", "X-User-Id": demo.id }, body: body === undefined ? undefined : JSON.stringify(body) });
   return { status: r.status, json: await r.json().catch(() => null) };
 };
+const post = (path, body) => req("POST", path, body);
+await req("DELETE", "/api/me/concierge"); // historial limpio para la prueba
 
 try {
   const chat = await post("/api/ai/chat", { message: "¿Qué sesión sigue?", eventId: "and", day: 0, history: [{ role: "assistant", content: "Hola" }, { role: "user", content: "Hola" }, { role: "assistant", content: "¿En qué te ayudo?" }] });
@@ -63,6 +65,20 @@ try {
   ok(/sesionesDelDia/.test(lastBody.system) && chat.json.sources.length === 1, "RAG: el prompt lleva las sesiones reales y la respuesta cita una (sources)");
   ok(!lastBody.system.includes(demo.email) && !lastBody.system.includes(demo.id), "no envía correo ni id del usuario al proveedor");
   ok(lastBody.messages[0].role === "user" && lastBody.messages.at(-1).content === "¿Qué sesión sigue?", "historial empieza por el usuario y termina con el mensaje nuevo");
+
+  // Historial del Concierge en la base (knet-backend#19)
+  const h1 = await req("GET", "/api/me/concierge");
+  ok(h1.status === 200 && h1.json.messages.length === 2 && h1.json.messages[0].role === "user" && h1.json.messages[0].content === "¿Qué sesión sigue?"
+    && h1.json.messages[1].content === chat.json.reply && h1.json.messages[1].sources.length === 1 && h1.json.messages[1].eventId === "and", "la pregunta y la respuesta quedan guardadas (con sources y evento)");
+  ok(chat.json.messageIds?.user && chat.json.messageIds?.assistant, "chat devuelve los ids guardados");
+  const c2 = await post("/api/ai/chat", { message: "¿Y después?" });
+  ok(c2.status === 200 && lastBody.messages.length === 3 && lastBody.messages[0].content === "¿Qué sesión sigue?" && lastBody.messages[1].role === "assistant", "sin history, el contexto sale del historial guardado");
+  await post("/api/ai/chat", { message: "No lo guardes", save: false });
+  ok((await req("GET", "/api/me/concierge")).json.messages.length === 4, "save: false no guarda");
+  for (let i = 0; i < 8; i++) await pool.query("INSERT INTO concierge_messages (user_id, role, content) VALUES ($1, 'user', $2), ($1, 'assistant', $3)", [demo.id, `p${i}`, "r".repeat(2000)]);
+  await post("/api/ai/chat", { message: "Resume" });
+  ok(lastBody.messages.length === 13 && lastBody.messages.every((m) => m.content.length <= 2000), "el historial guardado respeta los límites (12 turnos, 2000 caracteres)");
+  await pool.query("DELETE FROM concierge_messages WHERE user_id = $1 AND content ~ '^(p[0-9]|r+)$'", [demo.id]);
 
   const sim = await post("/api/ai/simulate", { contactName: "Felipe L.", message: "¡Hola! ¿Qué te trae al Summit?" });
   ok(sim.status === 200 && !!sim.json.reply && /Felipe L\./.test(lastBody.system), "simulate interpreta al contacto");
@@ -83,12 +99,18 @@ try {
   const err = await post("/api/ai/chat", { message: "hola" });
   ok(err.status === 503 && err.json.error === "ai_unavailable", "error del proveedor → 503 ai_unavailable");
 
+  ok(!(await req("GET", "/api/me/concierge")).json.messages.some((m) => m.content === "hola"), "una pregunta sin respuesta (503) no queda en el historial");
   mode = "ok";
+  ok((await req("DELETE", "/api/me/concierge")).json.deleted >= 1 && (await req("GET", "/api/me/concierge")).json.messages.length === 0, "DELETE /api/me/concierge borra el historial");
+  const imp = await post("/api/me/concierge", { messages: [{ role: "user", content: "Hola" }, { role: "assistant", content: "¿En qué te ayudo?" }] });
+  ok(imp.status === 201 && imp.json.saved === 2, "sube el chat local cuando el historial está vacío");
+  ok((await post("/api/me/concierge", { messages: [{ role: "user", content: "otra vez" }] })).status === 409, "con historial ya guardado → 409 history_exists");
+  await req("DELETE", "/api/me/concierge");
   const bad = await post("/api/ai/chat", { message: "x".repeat(1001) });
   ok(bad.status === 400, "mensaje demasiado largo → 400");
 
   let limited = null;
-  for (let i = 0; i < 15 && !limited; i++) { const r = await post("/api/ai/chat", { message: "hola" }); if (r.status === 429) limited = r; }
+  for (let i = 0; i < 20 && !limited; i++) { const r = await post("/api/ai/chat", { message: "hola" }); if (r.status === 429) limited = r; }
   ok(limited?.json?.error === "rate_limited", "superar el rate limit por usuario → 429");
 
   const everything = JSON.stringify(logs);

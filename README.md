@@ -127,6 +127,9 @@ npm run smoke
 | `npm run smoke` | Prueba todos los endpoints contra la API en marcha: cuentas, refresh, legal, misiones, red, QR, cafés, chat, panel de creador, supresión… |
 | `npm run test:ai` | Prueba `/api/ai/*` con el proveedor simulado (no gasta tokens ni necesita la API en marcha). |
 | `npm run test:linkedin` | Prueba el flujo OAuth de LinkedIn simulando sus endpoints. |
+| `npm run test:email` | Prueba la verificación de correo y la recuperación de contraseña con un proveedor simulado (no envía correos). |
+| `npm run test:compliance` | Prueba el registro de consentimientos del Responsable (solo admin), la exportación CSV/JSON y la purga auditada. |
+| `npm run consents:purge` | Vista previa de los consentimientos de titulares suprimidos con la retención vencida; `-- --execute --reason "…"` los purga y deja la auditoría. |
 | `npm run test:stream` | Prueba el SSE de `/api/me/stream`: eventos, heartbeat y reanudación. Con `EVENTS_PG_NOTIFY=true`, LISTEN/NOTIFY. |
 | `npm run parity` | Compara la agenda con `sessionsFor()` del frontend (`FRONTEND_DIR`, `../knet-frontend` por defecto) y, con la API en marcha, también su respuesta. |
 | `npm run user:role -- <correo> [attendee\|organizer\|admin]` | Muestra o cambia el rol de una cuenta (`users.account_role`). No hay endpoint para darse permisos: lo decide el equipo de KNET. |
@@ -156,6 +159,10 @@ Todas están en [`.env.example`](.env.example) (desarrollo) y [`.env.production.
 | `QR_SECRET` · `QR_TTL_S` · `QR_SCAN_RATE_LIMIT` | Firma y vida de los QR dinámicos, escaneos por minuto | derivado de `JWT_SECRET` · `45` · `30` |
 | `CONN_REQUEST_RATE_LIMIT` | Solicitudes de conexión a otros usuarios reales por usuario y minuto | `20` |
 | `TOTEM_SECRET` | Clave de los tótems NFC. Vacía fuera de desarrollo = check-in NFC desactivado (`503`) | `knet-dev-totem` solo en desarrollo |
+| `EMAIL_PROVIDER` · `RESEND_API_KEY` · `EMAIL_FROM` | Correo de verificación y recuperación: `resend` (API HTTP de [Resend](https://resend.com)), `log` (solo registra que se envió, nunca el enlace) o `none` (`503 email_unavailable`) | `log` en desarrollo, `none` fuera de él |
+| `APP_URL` | Frontend al que apuntan los enlaces del correo (`/#verify=…`, `/#reset=…`) | el primer origen de `CORS_ORIGIN` |
+| `EMAIL_VERIFY_TTL` · `PASSWORD_RESET_TTL` · `EMAIL_RATE_LIMIT` | Vida de los enlaces y correos por IP cada 15 min | `24h` · `30m` · `5` |
+| `CONSENT_RETENTION_DAYS` | Días que se conserva la cadena de un titular suprimido antes de poder purgarla | `1825` (5 años) |
 | `EVENTS_PG_NOTIFY` · `SSE_HEARTBEAT_MS` | Tiempo real con varias instancias y heartbeat del SSE | `false` · `25000` |
 
 ---
@@ -259,14 +266,18 @@ curl -X POST http://localhost:4000/api/me/checkins -H "Content-Type: application
 | Método | Ruta | Descripción |
 |---|---|---|
 | GET | `/health` | Estado de la API, de la base de datos y de las migraciones |
-| GET | `/api/auth/providers` | `{ password, linkedin, legalVersion }`: métodos de acceso activos y versión legal vigente |
-| POST | `/api/auth/register` | `{ email, password (8+), name, industry?, acceptLegal: true, legalVersion, consentDetails? }` → `{ user, consent, accessToken, refreshToken, expiresIn, refreshExpiresAt }`. Registra la `aceptacion`. 409 `email_taken`, 409 `legal_outdated` |
+| GET | `/api/auth/providers` | `{ password, linkedin, email, legalVersion }`: métodos de acceso activos (`email` = hay proveedor de correo) y versión legal vigente |
+| POST | `/api/auth/register` | `{ email, password (8+), name, industry?, acceptLegal: true, legalVersion, consentDetails? }` → `{ user, consent, accessToken, refreshToken, expiresIn, refreshExpiresAt }`. Registra la `aceptacion` y envía el correo de verificación (`verificationSent`). 409 `email_taken`, 409 `legal_outdated` |
 | POST | `/api/auth/login` | `{ email, password }` → `{ user, accessToken, refreshToken, … }`. 401 `invalid_credentials` |
 | POST | `/api/auth/refresh` | `{ refreshToken }` → par nuevo (rotación). 401 `invalid_refresh` si está revocado, caducado o reutilizado |
 | POST | `/api/auth/logout` | `{ refreshToken }` → 204. Revoca ese refresh token |
 | GET | `/api/auth/linkedin` | Inicia OAuth con LinkedIn (`scopes`, `legalVersion`, `returnTo`). 503 `linkedin_unavailable` sin configurar |
 | GET | `/api/auth/linkedin/callback` | Retorno de LinkedIn: crea o vincula la cuenta y redirige a `returnTo?knet_auth=<código>` |
 | POST | `/api/auth/exchange` | `{ code }` → `{ user, created, linkedinScopes, accessToken, refreshToken, … }` |
+| POST | `/api/auth/verify` | `{ token }` (el del enlace `#verify=`) → `{ verified, user }`. Sin sesión (el enlace puede abrirse en otro dispositivo). Un solo uso: 400 `invalid_token` si no sirve, caducó o ya se usó |
+| POST | `/api/auth/verify/resend` | Con sesión: reenvía el correo de verificación (202). `alreadyVerified` si ya estaba; 429 si se pidió hace menos de un minuto; 503 `email_unavailable` sin proveedor |
+| POST | `/api/auth/forgot` | `{ email }` → 202 siempre, con la misma respuesta exista o no la cuenta. Si existe, envía el enlace `#reset=` (uno por minuto) |
+| POST | `/api/auth/reset` | `{ token, password (8+) }` → `{ reset: true }`. Cambia la contraseña, confirma el correo, **revoca todas las sesiones** y anula los demás enlaces de recuperación. 400 `invalid_token` |
 
 </details>
 
@@ -310,6 +321,17 @@ La cuenta admin es de gestión, no de asistente: `POST /api/me/registrations/:id
 | POST | `/api/admin/events/:id/publish` | Lo publica en `GET /api/events`. 400 `incomplete_event` con `missing[]` si falta un día, una charla, la ficha o la descripción |
 | POST | `/api/admin/events/:id/unpublish` | Vuelve a borrador |
 
+**Registro de consentimientos (solo `admin`, el Responsable del tratamiento).** Un organizador recibe 403 `forbidden_role`.
+
+| Método | Ruta | Descripción |
+|---|---|---|
+| GET | `/api/admin/consents` | `?q=&status=all\|linked\|unlinked&limit=50&offset=0` → `{ subjects: [{ subjectId, linked, email, name, records, firstAt, lastAt, lastType, chain: { valid, brokenAt } }], total, retentionDays }`. Correo y nombre solo de cuentas vigentes |
+| GET | `/api/admin/consents/:subjectId` | Cadena completa de un titular con su verificación |
+| GET | `/api/admin/consents/export` | `?format=csv\|json&status=` → descarga de todos los registros con `cadena_valida` por titular. CSV con BOM y celdas que empiezan por `= + - @` neutralizadas. Máx. 50 000 filas (413 `export_too_large`) |
+| GET | `/api/admin/consents/purge` | Vista previa: titulares suprimidos cuya cadena entera está desvinculada y es anterior a `CONSENT_RETENTION_DAYS` |
+| POST | `/api/admin/consents/purge` | `{ reason, confirm: "PURGAR" }` → 201 `{ purge }`. Purga auditada (ver [Modelo de datos](#modelo-de-datos)) |
+| GET | `/api/admin/consents/purges` | Auditoría de las purgas: quién, cuándo, corte, titulares y registros |
+
 </details>
 
 <details>
@@ -324,6 +346,12 @@ La cuenta admin es de gestión, no de asistente: `POST /api/me/registrations/:id
 | DELETE | `/api/me` | Suprime el perfil, el progreso y las sesiones. Exige Bearer (o `X-User-Id` en desarrollo); las cuentas demo responden 403 `demo_account`. Los consentimientos se conservan desvinculados con un evento `supresion`. Devuelve `{ deleted: { profile, registrations, … }, consentsRetained }` |
 | GET | `/api/me/consents` | Registro de consentimientos, con la verificación de la cadena (`chain.valid`) |
 | POST | `/api/me/consents` | `{ type, documents?, details? }`: agrega un registro (`supresion` solo lo registra el servidor). Una `aceptacion` de `terminos` y `privacidad` actualiza `legalVersion` |
+| GET | `/api/me/notifications` | `?limit=40` → `{ notifications: [{ id, type, title, sub, data, read, at }], unread }`, la más reciente primero (se guardan las últimas 100) |
+| POST | `/api/me/notifications` | `{ items: [{ id, type, title, sub?, data? (≤ 1 KB), read?, at? }] }` (1–40). Idempotente por `id` (el que generó el panel): reenviar la cola no duplica. Las nuevas se publican por SSE (`notification.new`) |
+| POST | `/api/me/notifications/read` | `{ ids? }`: marca esas como leídas, o todas sin `ids` (SSE `notification.read`) |
+| DELETE | `/api/me/notifications[/:id]` | Borra una (404 si no existe) o todas |
+| GET | `/api/me/rewards` | `{ frames, items, catalog }`: recompensas del avatar reclamadas y la XP que pide cada una |
+| POST | `/api/me/rewards` | `{ kind: "frame"\|"item", id }` → reclama (201; 200 si ya la tenía). 409 `not_enough_xp` (con `required` y `xp`) si la XP del servidor no alcanza; 404 si no existe. El marco equipado sigue en `avatar.frame` |
 
 </details>
 
@@ -372,10 +400,13 @@ La cuenta admin es de gestión, no de asistente: `POST /api/me/registrations/:id
 
 | Método | Ruta | Descripción |
 |---|---|---|
-| POST | `/api/ai/chat` | AI Concierge. `{ message, history?, eventId?, day?, lang? }` → `{ reply, sources }`. La agenda del día (variante de la industria) y los speakers van en el prompt; `sources` lista las sesiones citadas |
+| POST | `/api/ai/chat` | AI Concierge. `{ message, history?, save?, eventId?, day?, lang? }` → `{ reply, sources, messageIds }`. La agenda del día (variante de la industria) y los speakers van en el prompt; `sources` lista las sesiones citadas. La pregunta y la respuesta se guardan en el historial (`save: false` para no hacerlo); sin `history`, el contexto sale de ahí (últimos 12 turnos, ≤ 2000 caracteres) |
+| GET | `/api/me/concierge` | `?limit=40` → `{ messages: [{ id, role, content, sources, eventId, at }] }` en orden cronológico (se guardan los últimos 200) |
+| POST | `/api/me/concierge` | `{ messages: [{ role, content }] }` (1–40): sube el chat que el navegador tenía sin cuenta. Solo con el historial vacío (409 `history_exists`) |
+| DELETE | `/api/me/concierge` | Borra el historial del Concierge |
 | POST | `/api/ai/simulate` | Simulador de networking. `{ contactId \| contactName, message, history?, lang? }` → `{ reply }` en la voz del contacto |
 | POST | `/api/ai/dossier` | `{ eventId, lang? }` → `{ dossier }` con `content.generatedBy: "ai"` y `content.paraTi`, a partir de check-ins, conexiones y XP reales |
-| GET | `/api/me/stream` | Server-Sent Events del usuario (`connection.request`, `connection.accepted`, `connection.removed`, `message.new`, `coffee.updated`) |
+| GET | `/api/me/stream` | Server-Sent Events del usuario (`connection.request`, `connection.accepted`, `connection.removed`, `message.new`, `coffee.updated`, `notification.new`, `notification.read`) |
 
 </details>
 
@@ -415,7 +446,7 @@ es.addEventListener("connection.accepted", (e) => console.log(JSON.parse(e.data)
 
 ## Modelo de datos
 
-Ocho migraciones en `db/migrations/`: `001_init`, `002_user_erasure`, `003_auth`, `004_coffees_messages`, `005_qr_nfc`, `006_roles`, `007_connection_requests` y `008_graph_role`.
+Once migraciones en `db/migrations/`: `001_init`, `002_user_erasure`, `003_auth`, `004_coffees_messages`, `005_qr_nfc`, `006_roles`, `007_connection_requests`, `008_graph_role`, `009_user_photos`, `010_capacity_surveys_topics` y `011_email_ai_compliance`.
 
 ```mermaid
 erDiagram
@@ -439,7 +470,9 @@ erDiagram
 | Grupo | Tablas |
 |---|---|
 | **Perfil** | `users` (con `password_hash`, `linkedin_sub`, `legal_version`, `email_verified_at`, `photo_url` (LinkedIn), `photo_at` (cuándo se subió la foto; NULL = sin foto), `avatar` (jsonb, ver `PATCH /api/me`), `account_role`: `attendee`\|`organizer`\|`admin`, y `graph_role`: rol «Soy» del grafo, `client`\|`expert`\|`speaker`\|`partner` o NULL; `role` es el cargo del perfil), `user_photos` (foto subida: `bytea` ≤ 40 KB, WebP/JPEG; ~1 000 fotos ≈ 25–40 MB, cabe en el plan gratuito sin almacenamiento externo), `user_scopes` (permisos MCP) y `consents` (cadena SHA-256, solo inserción) |
-| **Sesiones** | `refresh_tokens` (SHA-256 del token y familia de rotación), `oauth_states` (state de LinkedIn, un solo uso) y `auth_handoffs` (código de canje) |
+| **Sesiones** | `refresh_tokens` (SHA-256 del token y familia de rotación), `oauth_states` (state de LinkedIn, un solo uso) `auth_handoffs` (código de canje) y `email_tokens` (SHA-256 de los enlaces de verificación y recuperación, un solo uso) |
+| **Panel** | `concierge_messages` (historial del AI Concierge), `notifications` (centro de notificaciones, `client_id` único por usuario) y `avatar_rewards` (marcos y estilos reclamados) |
+| **Cumplimiento** | `consent_purges` (auditoría de las purgas, solo inserción) |
 | **Catálogo** | `industries`, `events` (`owner_id` y `status` `draft`\|`published` para los creados en el panel), `event_days`, `speakers` y `sessions` (`code` = `evento:día:slot`, como en el frontend; `speaker` = ponente) |
 | **Progreso** | `registrations`, `checkins` (con `totem_id` si fue por NFC), `missions` (`kind: "event"` + `event_id` para las de un evento), `mission_progress` y `xp_ledger` (cada XP queda registrado y no se puede sumar dos veces; `users.xp` guarda el total) |
 | **Red** | `contacts` (matches por industria y asistentes de `SUMMIT_POOL`) y `connections`, que apuntan a un contacto (`contact_id`) o a otro usuario (`peer_user_id`); entre usuarios reales hay dos filas espejo |
@@ -453,8 +486,10 @@ erDiagram
 - **Agenda:** el día 1 del evento principal (`MAIN_EV`, hoy `and`) tiene la agenda curada de cada industria (`IND[*].agenda`). Las demás sesiones se siembran por industria con `generateAgenda()` (`src/lib/agenda.js`), port de `sessionsFor()`: mismos códigos, títulos, horas, salas y `why`. Hay además una variante genérica (`industry` NULL) para usuarios sin industria. `npm run parity` verifica que coincidan.
 - **Consentimientos:** el frontend envía cada evento a `POST /api/me/consents` (`details` lleva el registro local con su `idLocal` y `hashLocal`). Si la API no responde, queda pendiente en el navegador y se reenvía en orden. La cadena del servidor es propia, independiente de la del navegador.
 - **Supresión y retención:** `DELETE /api/me` borra el usuario y el resto cae por `ON DELETE CASCADE`. `consents.user_id` pasa a `NULL` (el trigger de solo inserción permite únicamente ese cambio) y `consents.subject_id` conserva el UUID, que es el que entra en el hash, así que la cadena sigue siendo verificable. El registro queda **desvinculado, no anonimizado**: es la prueba de la autorización (Ley 1581, art. 17) durante el periodo de retención.
+- **Purga controlada:** vencida la retención (`CONSENT_RETENTION_DAYS`), `POST /api/admin/consents/purge` o `npm run consents:purge -- --execute --reason "…"` borran las cadenas **completas** de titulares cuyo registro entero está desvinculado y es anterior al corte. En la misma transacción se inserta primero la fila de `consent_purges` y después se borra. El trigger de solo inserción no se desactiva: solo deja borrar filas desvinculadas del titular que la transacción autorizó con `set_config('knet.consent_purge', <subject_id>, true)`; cualquier otro `DELETE` sigue fallando.
+- **Correo:** los enlaces llevan el token en el fragmento (`#verify=`, `#reset=`), que el navegador no envía a ningún servidor ni aparece en los logs. Si LinkedIn entrega un correo verificado que coincide con una cuenta con contraseña y correo **sin verificar**, se vincula, pero se le quita la contraseña y se cierran sus sesiones: así nadie puede registrar de antemano el correo de otra persona y quedarse con acceso a su cuenta.
 - **Niveles:** `floor(xp / 500) + 1`, con 5 como máximo (`src/lib/levels.js`), igual que el frontend.
-- **Cambios de esquema:** agrega `db/migrations/009_<descripcion>.sql` (o el siguiente número). Nunca edites una migración ya aplicada, y escríbelas **aditivas**: en producción la API nueva y la migración se despliegan a la vez.
+- **Cambios de esquema:** agrega `db/migrations/012_<descripcion>.sql` (o el siguiente número). Nunca edites una migración ya aplicada, y escríbelas **aditivas**: en producción la API nueva y la migración se despliegan a la vez.
 
 ---
 
@@ -466,10 +501,12 @@ erDiagram
 | IA con proveedor simulado | `scripts/ai-mock.js` | Local y CI |
 | OAuth de LinkedIn simulado | `scripts/linkedin-mock.js` | Local y CI |
 | SSE (memoria y LISTEN/NOTIFY) | `scripts/stream-test.js` | Local y CI |
+| Verificación de correo y recuperación de contraseña | `scripts/email-test.js` | Local y CI |
+| Registro de consentimientos del Responsable y purga | `scripts/compliance-test.js` | Local y CI |
 | Paridad de la agenda con el frontend | `scripts/agenda-parity.js` | Local (`npm run parity`) |
 | Imagen Docker: migra y responde `/health` | job `docker` de `ci.yml` | CI |
 
-**CI** (`.github/workflows/ci.yml`, en cada PR y en cada push a `main`): instala, migra y carga el seed contra un PostgreSQL de servicio, arranca la API y corre `smoke`, `test:ai`, `test:linkedin` y `test:stream` (también con LISTEN/NOTIFY). Otro job construye la imagen y comprueba que migra y responde 200 en `/health`. El frontend tiene además una suite E2E contra este backend (`npm run e2e:real`).
+**CI** (`.github/workflows/ci.yml`, en cada PR y en cada push a `main`): instala, migra y carga el seed contra un PostgreSQL de servicio, arranca la API y corre `smoke`, `test:ai`, `test:linkedin`, `test:email`, `test:compliance` y `test:stream` (también con LISTEN/NOTIFY). Otro job construye la imagen y comprueba que migra y responde 200 en `/health`. El frontend tiene además una suite E2E contra este backend (`npm run e2e:real`).
 
 ---
 
@@ -520,12 +557,14 @@ docker run -p 4000:4000 --env-file .env.production knet-api
 - [x] Tiempo real (SSE) con reanudación y LISTEN/NOTIFY.
 - [x] Docker, CI, despliegue en Vercel + Neon y migraciones automáticas.
 - [x] Roles de organizador y API para crear, configurar y publicar eventos (`/api/admin/*`).
-- [ ] Verificación de correo y recuperación de contraseña (requiere un proveedor de correo).
-- [ ] Endpoint de administración para que el Responsable consulte y exporte el registro de consentimientos de todos los usuarios.
-- [ ] Purga controlada de los consentimientos desvinculados al vencer el periodo de retención.
+- [x] Verificación de correo y recuperación de contraseña (Resend por API HTTP; enlaces de un solo uso guardados como SHA-256).
+- [x] Endpoint de administración para que el Responsable consulte y exporte el registro de consentimientos de todos los usuarios (`/api/admin/consents`).
+- [x] Purga controlada y auditada de los consentimientos desvinculados al vencer el periodo de retención.
 - [x] Avatar validado por usuario y foto de perfil subida (`PUT /api/me/photo`).
-- [ ] Guardar en la base el chat del Concierge, las notificaciones y las recompensas reclamadas del avatar (`frames`, `items`; el marco equipado ya va en `avatar.frame`).
-- [ ] Importar cargo y empresa de LinkedIn (requiere productos de LinkedIn fuera de OpenID Connect, solo para partners).
+- [x] Guardar en la base el chat del Concierge, las notificaciones y las recompensas reclamadas del avatar.
+- [ ] Importar cargo y empresa de LinkedIn: **descartado por ahora** (ver la decisión abajo).
+
+> **Decisión: cargo y empresa de LinkedIn (knet-backend#19).** *Sign In with LinkedIn using OpenID Connect*, el único producto de autoservicio, solo entrega en `/v2/userinfo` `sub`, `name`, `given_name`, `family_name`, `picture`, `locale`, `email` y `email_verified`. El cargo y la empresa salen de las posiciones del perfil, y las API que las exponen exigen aprobación como partner de LinkedIn o están limitadas a casos y regiones concretos: no hay un scope que KNET pueda pedir hoy. Decisión: el usuario sigue escribiendo cargo y empresa en el onboarding (quedan como `manual` en `field_sources`), y se vuelve a evaluar si Accenture consigue acceso de partner. El flujo ya guarda qué campos autorizó el usuario (`autorizacion_linkedin`), así que importar más no cambiaría el registro de consentimientos.
 
 > Las cuentas demo son compartidas, así que `DELETE /api/me` las rechaza a propósito. Con el login real ya no se usan fuera de desarrollo.
 

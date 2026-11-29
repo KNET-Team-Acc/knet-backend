@@ -850,6 +850,52 @@ const { rows: [{ n: leftTokens }] } = await sql(
 if (leftTokens !== 0) { failed++; console.log("    ✗ quedaron refresh tokens huérfanos"); }
 await check("token de cuenta borrada", "GET", "/api/me", undefined, [401]);
 token = null;
+
+// Notificaciones y recompensas guardadas en el servidor (knet-backend#19), con demo.energia
+await sql("DELETE FROM notifications WHERE user_id = $1", [userId]);
+await sql("DELETE FROM avatar_rewards WHERE user_id = $1", [userId]);
+const nid = `smk${Date.now().toString(36)}`;
+const items = [
+  { id: nid, type: "xp", title: "+100 XP · Prueba", sub: "Puntos sumados", at: Date.now() - 60_000 },
+  { id: `${nid}b`, type: "survey", title: "¿Qué tal estuvo?", data: { hid: "and@1" }, read: true },
+];
+const n1 = await check("guardar notificaciones", "POST", "/api/me/notifications", { items }, [201]);
+if (n1?.created !== 2) { failed++; console.log("    ✗ debería crear 2 notificaciones"); }
+const n2 = await check("reenviar la misma (cola) es idempotente", "POST", "/api/me/notifications", { items: [items[0]] }, [200]);
+if (n2?.created !== 0) { failed++; console.log("    ✗ reenviarla no debería duplicarla"); }
+await check("notificación con data > 1 KB → 400", "POST", "/api/me/notifications", { items: [{ id: "big", type: "xp", title: "x", data: { x: "y".repeat(1100) } }] }, [400]);
+await check("notificación con tipo inválido → 400", "POST", "/api/me/notifications", { items: [{ id: "bad", type: "XP!", title: "x" }] }, [400]);
+const nl = await check("listar notificaciones", "GET", "/api/me/notifications");
+if (nl?.unread !== 1 || nl?.notifications?.[0]?.id !== `${nid}b` || nl.notifications[1]?.data === undefined || nl.notifications[0].data.hid !== "and@1") {
+  failed++; console.log("    ✗ debería listar 2 (la más nueva primero, con su data) y 1 sin leer");
+}
+const nr = await check("marcar todas como leídas", "POST", "/api/me/notifications/read", {});
+if (nr?.updated !== 1) { failed++; console.log("    ✗ debería marcar 1"); }
+await check("borrar una", "DELETE", `/api/me/notifications/${nid}`);
+await check("borrar una que no existe → 404", "DELETE", `/api/me/notifications/${nid}`, undefined, [404]);
+const nd = await check("borrar todas", "DELETE", "/api/me/notifications");
+if (nd?.deleted !== 1) { failed++; console.log("    ✗ debería quedar 1 por borrar"); }
+
+const rw0 = await check("recompensas del avatar", "GET", "/api/me/rewards");
+if (!rw0?.catalog?.frame?.neon || rw0.frames.length) { failed++; console.log("    ✗ debería traer el catálogo y ninguna reclamada"); }
+const myXp = (await call("GET", "/api/me")).json.user.xp;
+const all = Object.entries(rw0.catalog).flatMap(([kind, m]) => Object.entries(m).map(([id, xp]) => ({ kind, id, xp })));
+const reach = all.filter((r) => r.xp <= myXp).sort((a, b) => b.xp - a.xp)[0];
+const far = all.filter((r) => r.xp > myXp).sort((a, b) => a.xp - b.xp)[0];
+await check("recompensa inexistente → 404", "POST", "/api/me/rewards", { kind: "frame", id: "nada" }, [404]);
+if (far) {
+  const r = await call("POST", "/api/me/rewards", { kind: far.kind, id: far.id });
+  const pass = r.status === 409 && r.json?.error === "not_enough_xp" && r.json.required === far.xp;
+  if (!pass) failed++;
+  console.log(`${pass ? "✓" : "✗"} ${r.status} POST   /api/me/rewards  sin XP suficiente (${far.id}, ${far.xp} > ${myXp}) → 409`);
+}
+if (reach) {
+  await check(`reclamar ${reach.id} (${reach.xp} XP)`, "POST", "/api/me/rewards", { kind: reach.kind, id: reach.id }, [201]);
+  const again = await check("reclamarla otra vez es idempotente", "POST", "/api/me/rewards", { kind: reach.kind, id: reach.id }, [200]);
+  if (!again?.[reach.kind === "frame" ? "frames" : "items"]?.includes(reach.id)) { failed++; console.log("    ✗ debería aparecer como reclamada"); }
+}
+await sql("DELETE FROM avatar_rewards WHERE user_id = $1", [userId]);
+
 const prov = await check("proveedores de acceso", "GET", "/api/auth/providers");
 console.log(`    LinkedIn configurado: ${prov?.linkedin} · versión legal: ${prov?.legalVersion}`);
 

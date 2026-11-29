@@ -1,6 +1,8 @@
 /**
  * Funciones de IA del panel (autenticadas, con la versión legal vigente y rate limit por usuario):
- *  - POST /api/ai/chat      AI Concierge con RAG ligero: sesiones y speakers reales del evento en el prompt.
+ *  - POST /api/ai/chat      AI Concierge con RAG ligero: sesiones y speakers reales del evento en el prompt. Cada
+ *                           pregunta y respuesta se guardan en concierge_messages (GET /api/me/concierge); sin
+ *                           `history` en el cuerpo, el historial sale de ahí (mismos límites: 12 turnos, 2000 car.).
  *  - POST /api/ai/simulate  Simulador de networking: el contacto responde en un chat 1:1.
  *  - POST /api/ai/dossier   Dossier redactado por el LLM con check-ins, conexiones y XP reales; se guarda en dossiers.
  * Al proveedor solo se envía lo que cubren los permisos del usuario (aiProfile); nunca correo ni ids.
@@ -12,6 +14,7 @@ import { z } from "zod";
 import { config } from "../config.js";
 import { pool, query, tx } from "../db.js";
 import { generate } from "../lib/ai.js";
+import { loadConciergeHistory, saveConciergeTurn } from "../lib/concierge.js";
 import { dossierSummary, saveDossier } from "../lib/dossier.js";
 import { HttpError } from "../lib/http.js";
 import { aiProfile, eventContext } from "../lib/queries.js";
@@ -30,10 +33,12 @@ router.use(rateLimit({
 }));
 
 const lang = z.enum(["es", "en"]).default("es");
-const history = z.array(z.object({
+const HISTORY_MAX = 12;
+const historyItems = z.array(z.object({
   role: z.enum(["user", "assistant"]),
   content: z.string().trim().min(1).max(2000),
-}).strict()).max(12).default([]);
+}).strict()).max(HISTORY_MAX);
+const history = historyItems.default([]);
 
 const LANG_RULE = { es: "Responde en español de Colombia.", en: "Respond in English." };
 const json = (v) => JSON.stringify(v, null, 0);
@@ -48,7 +53,8 @@ function turns(hist, message) {
 // POST /api/ai/chat { message, history?, eventId?, day?, lang? } → { reply, sources }
 const chatSchema = z.object({
   message: z.string().trim().min(1).max(1000),
-  history,
+  history: historyItems.optional(),          // sin enviar = el guardado en el servidor
+  save: z.boolean().default(true),           // false = no guarda la pregunta ni la respuesta
   eventId: z.string().max(40).optional(),
   day: z.number().int().min(0).max(30).optional(),
   lang,
@@ -56,7 +62,10 @@ const chatSchema = z.object({
 
 router.post("/chat", async (req, res) => {
   const body = chatSchema.parse(req.body ?? {});
-  const [{ profile }, ctx] = await Promise.all([aiProfile(pool, req.user), eventContext(pool, req.user, body.eventId, body.day)]);
+  const [{ profile }, ctx, stored] = await Promise.all([
+    aiProfile(pool, req.user), eventContext(pool, req.user, body.eventId, body.day),
+    body.history ? null : loadConciergeHistory(pool, req.user.id, HISTORY_MAX),
+  ]);
   const sessions = (ctx?.sessions ?? []).map((s) => ({ code: s.code, hora: s.time, tipo: s.kind, titulo: s.title, sala: s.room, porQue: s.why || undefined, checkIn: s.checkedIn }));
   const system = [
     "Eres el AI Concierge de KNET, el asistente de un asistente a un Summit de tecnología y negocios en Colombia.",
@@ -72,8 +81,11 @@ router.post("/chat", async (req, res) => {
       speakers: (ctx?.speakers ?? []).map((s) => ({ nombre: s.name, cargo: s.role, org: s.org, sesion: s.session_label, charla: s.talk })),
     })}\n</contexto>`,
   ].join("\n");
-  const { text } = await generate({ system, messages: turns(body.history, body.message), maxTokens: 1024, effort: "low" });
-  res.json({ reply: text, sources: sessions.filter((s) => text.includes(s.titulo)).map((s) => ({ code: s.code, title: s.titulo, time: s.hora, room: s.sala })) });
+  const { text } = await generate({ system, messages: turns(body.history ?? stored, body.message), maxTokens: 1024, effort: "low" });
+  const sources = sessions.filter((s) => text.includes(s.titulo)).map((s) => ({ code: s.code, title: s.titulo, time: s.hora, room: s.sala }));
+  // Solo se guarda lo que sí respondió el modelo (un 503 no deja una pregunta sin respuesta en el historial)
+  const saved = body.save ? await saveConciergeTurn(pool, req.user.id, ctx?.event?.id ?? body.eventId ?? null, body.message, text, sources) : null;
+  res.json({ reply: text, sources, ...(saved ? { messageIds: saved } : {}) });
 });
 
 // POST /api/ai/simulate { contactId | contactName, message, history?, lang? } → { reply }

@@ -137,6 +137,9 @@ router.delete("/", async (req, res) => {
               (SELECT count(*) FROM dossiers WHERE user_id = $1)::int AS dossiers,
               (SELECT count(*) FROM user_photos WHERE user_id = $1)::int AS photos,
               (SELECT count(*) FROM event_surveys WHERE user_id = $1)::int AS surveys,
+              (SELECT count(*) FROM concierge_messages WHERE user_id = $1)::int AS "conciergeMessages",
+              (SELECT count(*) FROM notifications WHERE user_id = $1)::int AS notifications,
+              (SELECT count(*) FROM avatar_rewards WHERE user_id = $1)::int AS rewards,
               (SELECT count(*) FROM refresh_tokens WHERE user_id = $1)::int AS "refreshTokens"`, [u.id]);
     await appendConsent(c, u.id, "supresion", { details: { motivo: "Solicitud del titular (DELETE /api/me)", borrado: { profile: 1, ...deleted } } }, clientInfo(req));
     await c.query("DELETE FROM users WHERE id = $1", [u.id]);
