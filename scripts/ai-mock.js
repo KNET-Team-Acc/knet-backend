@@ -74,7 +74,7 @@ try {
   await pool.query("INSERT INTO registrations (user_id, event_id) VALUES ($1, 'and'), ($2, 'and') ON CONFLICT DO NOTHING", [peer.id, demo.id]);
   try {
     await post("/api/ai/chat", { message: "¿Qué match debería hacer?", eventId: "and", save: false });
-    const ctx = JSON.parse(lastBody.system.match(/<contexto>\s*([\s\S]*?)\s*<\/contexto>/)[1]);
+    const ctx = JSON.parse(lastBody.system.match(/<contexto>\s*(\{[\s\S]*\})\s*<\/contexto>/)[1]);
     ok(Array.isArray(ctx.asistentesDelEvento) && ctx.asistentesDelEvento.some((a) => a.nombre === "Mariana Prueba" && a.cargo === "CTO"), "el contexto lleva a los asistentes reales del evento (nombre corto y cargo)");
     ok(!lastBody.system.includes(peerEmail) && !lastBody.system.includes(peer.id), "no envía correo ni id de los demás asistentes");
     ok(Array.isArray(ctx.misionesPendientes) && typeof ctx.conexionesAceptadas === "number", "el contexto lleva misiones pendientes y número de conexiones");
