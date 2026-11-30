@@ -17,7 +17,7 @@ import { generate } from "../lib/ai.js";
 import { loadConciergeHistory, saveConciergeTurn } from "../lib/concierge.js";
 import { dossierSummary, saveDossier } from "../lib/dossier.js";
 import { HttpError } from "../lib/http.js";
-import { aiProfile, eventContext } from "../lib/queries.js";
+import { aiProfile, conciergeExtras, eventContext } from "../lib/queries.js";
 import { toDossier } from "../lib/serialize.js";
 
 const router = Router();
@@ -62,15 +62,19 @@ const chatSchema = z.object({
 
 router.post("/chat", async (req, res) => {
   const body = chatSchema.parse(req.body ?? {});
-  const [{ profile }, ctx, stored] = await Promise.all([
+  const [{ profile, scopes }, ctx, stored] = await Promise.all([
     aiProfile(pool, req.user), eventContext(pool, req.user, body.eventId, body.day),
     body.history ? null : loadConciergeHistory(pool, req.user.id, HISTORY_MAX),
   ]);
+  const extras = await conciergeExtras(pool, req.user, scopes, ctx?.event?.id ?? null);
   const sessions = (ctx?.sessions ?? []).map((s) => ({ code: s.code, hora: s.time, tipo: s.kind, titulo: s.title, sala: s.room, porQue: s.why || undefined, checkIn: s.checkedIn }));
   const system = [
     "Eres el AI Concierge de KNET, el asistente de un asistente a un Summit de tecnología y negocios en Colombia.",
     "Ayudas con su agenda, qué sesión sigue, speakers, networking, misiones y logística del evento.",
-    "Usa SOLO los datos del bloque <contexto> para hablar de sesiones, horas, salas y speakers; si algo no está ahí, dilo y sugiere revisar la agenda en el panel. No inventes sesiones ni personas.",
+    "Usa SOLO los datos del bloque <contexto> para hablar de sesiones, horas, salas, speakers, asistentes y misiones. No inventes sesiones ni personas.",
+    "Para networking o matches, recomienda personas de `asistentesDelEvento` (prioriza intereses en común y a quien aún no es su conexión) o speakers, y explica en una frase por qué. Si la lista está vacía, dile que aún no hay otros asistentes inscritos que compartan su red y que puede conectar escaneando la credencial QR en «Mi red».",
+    "Para misiones, recomienda de `misionesPendientes` las que encajen con su agenda o sus intereses, con su XP.",
+    "Si te preguntan algo del evento que no está en el contexto, dilo y sugiere revisar la agenda en el panel.",
     "Cuando recomiendes una sesión, cita su título exacto, la hora y la sala.",
     "Sé breve: 1 a 4 frases, sin Markdown ni listas largas. No pidas ni repitas datos sensibles (salud, creencias, finanzas).",
     LANG_RULE[body.lang],
@@ -79,6 +83,9 @@ router.post("/chat", async (req, res) => {
       evento: ctx ? { nombre: ctx.event.name, ciudad: ctx.event.city, recinto: ctx.event.venue_name, fechas: ctx.event.date_label, dia: ctx.day + 1, diasTotales: ctx.event.days } : null,
       sesionesDelDia: sessions,
       speakers: (ctx?.speakers ?? []).map((s) => ({ nombre: s.name, cargo: s.role, org: s.org, sesion: s.session_label, charla: s.talk })),
+      asistentesDelEvento: scopes.network ? extras.attendees : "sin permiso «network»: no se pueden sugerir personas",
+      conexionesAceptadas: extras.connections,
+      misionesPendientes: extras.missions,
     })}\n</contexto>`,
   ].join("\n");
   const { text } = await generate({ system, messages: turns(body.history ?? stored, body.message), maxTokens: 1024, effort: "low" });

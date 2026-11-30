@@ -66,6 +66,25 @@ try {
   ok(!lastBody.system.includes(demo.email) && !lastBody.system.includes(demo.id), "no envía correo ni id del usuario al proveedor");
   ok(lastBody.messages[0].role === "user" && lastBody.messages.at(-1).content === "¿Qué sesión sigue?", "historial empieza por el usuario y termina con el mensaje nuevo");
 
+  // Red y misiones en el contexto: asistentes reales del evento (sin correo) y misiones pendientes
+  const peerEmail = `ai.peer.${Date.now()}@knet.local`;
+  const { rows: [peer] } = await pool.query(
+    "INSERT INTO users (email, name, role, industry, interests) VALUES ($1, 'Mariana Prueba Rojas', 'CTO', 'tech', $2) RETURNING id",
+    [peerEmail, ["Energía", "Datos"]]);
+  await pool.query("INSERT INTO registrations (user_id, event_id) VALUES ($1, 'and'), ($2, 'and') ON CONFLICT DO NOTHING", [peer.id, demo.id]);
+  try {
+    await post("/api/ai/chat", { message: "¿Qué match debería hacer?", eventId: "and", save: false });
+    const ctx = JSON.parse(lastBody.system.match(/<contexto>\s*([\s\S]*?)\s*<\/contexto>/)[1]);
+    ok(Array.isArray(ctx.asistentesDelEvento) && ctx.asistentesDelEvento.some((a) => a.nombre === "Mariana Prueba" && a.cargo === "CTO"), "el contexto lleva a los asistentes reales del evento (nombre corto y cargo)");
+    ok(!lastBody.system.includes(peerEmail) && !lastBody.system.includes(peer.id), "no envía correo ni id de los demás asistentes");
+    ok(Array.isArray(ctx.misionesPendientes) && typeof ctx.conexionesAceptadas === "number", "el contexto lleva misiones pendientes y número de conexiones");
+    await pool.query("INSERT INTO user_scopes (user_id, scope, granted) VALUES ($1, 'network', false) ON CONFLICT (user_id, scope) DO UPDATE SET granted = false", [peer.id]);
+    await post("/api/ai/chat", { message: "¿Y ahora?", eventId: "and", save: false });
+    ok(!lastBody.system.includes("Mariana"), "quien no comparte su red no aparece");
+  } finally {
+    await pool.query("DELETE FROM users WHERE id = $1", [peer.id]);
+  }
+
   // Historial del Concierge en la base (knet-backend#19)
   const h1 = await req("GET", "/api/me/concierge");
   ok(h1.status === 200 && h1.json.messages.length === 2 && h1.json.messages[0].role === "user" && h1.json.messages[0].content === "¿Qué sesión sigue?"

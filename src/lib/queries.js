@@ -89,3 +89,46 @@ export async function eventContext(db, user, eventId, day) {
     "SELECT name, role, org, session_label, talk FROM speakers WHERE event_id = $1 ORDER BY id LIMIT 12", [ev.id]);
   return { event: ev, day: d, sessions, speakers };
 }
+
+/**
+ * Red y misiones para el Concierge: asistentes reales del evento (los mismos del directorio: inscritos que comparten
+ * su red, sin cuentas admin ni uno mismo; solo nombre de pila, cargo, empresa e intereses en común, nunca correo ni
+ * ids), cuántas conexiones aceptadas tiene y sus misiones pendientes. Sin el permiso «network» no va la red.
+ */
+export async function conciergeExtras(db, user, scopes, eventId) {
+  const mine = (user.interests || []).map((x) => String(x).toLowerCase());
+  const [att, conns, missions] = await Promise.all([
+    scopes.network && eventId ? db.query(
+      `SELECT u.name, u.role, u.company,
+              CASE WHEN COALESCE(si.granted, true) THEN
+                ARRAY(SELECT x FROM unnest(u.interests) x WHERE lower(x) = ANY($3::text[])) ELSE '{}'::text[] END AS common,
+              cn.status AS conn
+         FROM registrations r
+         JOIN users u ON u.id = r.user_id
+         LEFT JOIN user_scopes sn ON sn.user_id = u.id AND sn.scope = 'network'
+         LEFT JOIN user_scopes si ON si.user_id = u.id AND si.scope = 'interests'
+         LEFT JOIN connections cn ON cn.user_id = $2 AND cn.peer_user_id = u.id
+        WHERE r.event_id = $1 AND u.id <> $2 AND u.account_role <> 'admin' AND COALESCE(sn.granted, true)
+        ORDER BY cardinality(ARRAY(SELECT x FROM unnest(u.interests) x WHERE lower(x) = ANY($3::text[]))) DESC, lower(u.name)
+        LIMIT 8`, [eventId, user.id, mine]) : { rows: [] },
+    scopes.network ? db.query(
+      "SELECT count(*)::int AS n FROM connections WHERE user_id = $1 AND status = 'accepted'", [user.id]) : { rows: [] },
+    db.query(
+      `SELECT m.title, m.subtitle, m.xp FROM missions m
+         LEFT JOIN mission_progress p ON p.mission_code = m.code AND p.user_id = $1
+        WHERE p.user_id IS NULL AND (CASE m.kind WHEN 'industry' THEN m.industry = $2
+                WHEN 'event' THEN EXISTS (SELECT 1 FROM registrations r WHERE r.user_id = $1 AND r.event_id = m.event_id)
+                ELSE true END)
+        ORDER BY CASE m.kind WHEN 'event' THEN 0 WHEN 'industry' THEN 1 WHEN 'common' THEN 2 ELSE 3 END, m.sort_order
+        LIMIT 6`, [user.id, user.industry]),
+  ]);
+  return {
+    attendees: att.rows.map((a) => ({
+      nombre: String(a.name || "").split(/\s+/).slice(0, 2).join(" "), cargo: a.role || undefined, empresa: a.company || undefined,
+      interesesEnComun: a.common?.length ? a.common : undefined,
+      conexion: a.conn === "accepted" ? "conectados" : a.conn === "pending" ? "solicitud pendiente" : undefined,
+    })),
+    connections: scopes.network ? conns.rows[0]?.n ?? 0 : undefined,
+    missions: missions.rows.map((m) => ({ titulo: m.title, detalle: m.subtitle || undefined, xp: m.xp })),
+  };
+}
