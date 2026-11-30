@@ -7,6 +7,7 @@
 process.env.SSE_HEARTBEAT_MS = "300";
 
 const { createApp } = await import("../src/app.js");
+const { config } = await import("../src/config.js");
 const { pool } = await import("../src/db.js");
 const { startEventsBus, stopEventsBus } = await import("../src/lib/events-bus.js");
 await startEventsBus(); // solo hace algo con EVENTS_PG_NOTIFY=true
@@ -70,7 +71,7 @@ try {
   s2.close();
 
   const login = await fetch(BASE + "/api/auth/register", { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email: `stream.${Date.now()}@knet.local`, password: "clave-segura-1", name: "Stream Test", acceptLegal: true, legalVersion: "1.2" }) }).then((r) => r.json());
+    body: JSON.stringify({ email: `stream.${Date.now()}@knet.local`, password: "clave-segura-1", name: "Stream Test", acceptLegal: true, legalVersion: config.legalVersion }) }).then((r) => r.json());
   const s3 = await openStream(`/api/me/stream?access_token=${encodeURIComponent(login.accessToken)}`);
   ok(s3.res.status === 200, "acepta el access token por query (EventSource)");
   s3.close();
@@ -81,7 +82,7 @@ try {
   await api("DELETE", `/api/me/connections/${created.json.connection.id}`);
 
   // Solicitud entre usuarios reales (knet-backend#24): le llega en vivo al destinatario y, si la rechaza, a quien la pidió
-  const legal = process.env.LEGAL_VERSION || "1.2";
+  const legal = config.legalVersion;
   const realUser = async (name) => (await pool.query(
     `INSERT INTO users (email, name, industry, role, company, legal_version) VALUES ($1, $2, 'tech', 'CTO', 'Acme', $3) RETURNING id`,
     [`stream.${name.toLowerCase()}.${Date.now()}@knet.local`, `Stream ${name}`, legal])).rows[0].id;

@@ -41,7 +41,7 @@ export const config = {
   refreshTtlMs: durationMs(process.env.REFRESH_TTL, "30d"),
   authRateLimit: Number(process.env.AUTH_RATE_LIMIT || 20), // intentos por IP cada 15 min en /login y /register
   // Versión vigente de Términos y Política: debe coincidir con LEGAL.version del frontend
-  legalVersion: process.env.LEGAL_VERSION || "1.2",
+  legalVersion: process.env.LEGAL_VERSION || "1.3",
 
   // IA (Claude). Sin AI_API_KEY, /api/ai/* responde 503 ai_unavailable y el frontend usa sus respuestas locales.
   ai: {
