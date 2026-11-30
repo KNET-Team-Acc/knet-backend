@@ -152,7 +152,7 @@ Todas están en [`.env.example`](.env.example) (desarrollo) y [`.env.production.
 | `JWT_TTL` · `REFRESH_TTL` | Vida del access y del refresh token | `15m` · `30d` |
 | `AUTH_RATE_LIMIT` | Intentos por IP cada 15 min en login, registro y canje | `20` |
 | `TRUST_PROXY` | Proxies delante de la API (`1` detrás de un balanceador) | `0` |
-| `LEGAL_VERSION` | Versión vigente de Términos y Política (= `LEGAL.version` del frontend) | `1.2` |
+| `LEGAL_VERSION` | Versión vigente de Términos y Política (= `LEGAL.version` del frontend) | `1.3` |
 | `LINKEDIN_CLIENT_ID` · `LINKEDIN_CLIENT_SECRET` · `LINKEDIN_REDIRECT_URI` | Sign In with LinkedIn. Sin ellas, el frontend usa el formulario manual | — |
 | `AI_API_KEY` · `AI_MODEL` | Key de Claude y modelo. Sin key, `/api/ai/*` responde `503` y el frontend usa su contenido local | — · `claude-opus-5-5` |
 | `AI_TIMEOUT_MS` · `AI_RATE_LIMIT` | Tiempo por intento y peticiones por usuario y minuto | `20000` · `10` |
@@ -245,7 +245,7 @@ knet-backend/
   ```
 
   La cuenta se vincula por `linkedin_sub` o por correo verificado. Si el usuario cancela, vuelve con `?knet_auth_error=linkedin_denied`. Con OIDC estándar LinkedIn solo entrega **nombre, foto y correo**: cargo, empresa, industria e intereses los completa el usuario. En LinkedIn Developers, la URL de redirección debe ser **exactamente** `LINKEDIN_REDIRECT_URI` (para probarlo en local, registra también la de localhost).
-- **Versión legal:** `users.legal_version` guarda la versión aceptada. Si es menor que `LEGAL_VERSION`, `/api/me/*` responde `409 { error: "legal_outdated", required: "1.2" }`, salvo `/api/me/consents` y `DELETE /api/me`. Para salir del bloqueo: `POST /api/me/consents` con `type: "aceptacion"` y `documents` que incluyan `terminos` y `privacidad` en esa versión. Las cuentas demo no se bloquean.
+- **Versión legal:** `users.legal_version` guarda la versión aceptada. Si es menor que `LEGAL_VERSION`, `/api/me/*` responde `409 { error: "legal_outdated", required: "1.3" }`, salvo `/api/me/consents` y `DELETE /api/me`. Para salir del bloqueo: `POST /api/me/consents` con `type: "aceptacion"` y `documents` que incluyan `terminos` y `privacidad` en esa versión. Las cuentas demo no se bloquean.
 - **Desarrollo:** solo con `NODE_ENV=development` se acepta `X-User-Id: <uuid>` y, sin nada, el usuario demo `DEMO_USER_EMAIL`. En cualquier otro entorno, sin token responde 401. El catálogo (`/api/events`, `/api/contacts`) es público: sin sesión no trae `registered` ni `locked`.
 - **Rate limits:** `/login`, `/register` y `/exchange` por IP (`AUTH_RATE_LIMIT` cada 15 min → 429 `rate_limited`). Detrás de un proxy, define `TRUST_PROXY`.
 

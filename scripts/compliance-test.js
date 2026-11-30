@@ -8,6 +8,7 @@ process.env.CONSENT_RETENTION_DAYS = "30";
 
 const { randomUUID } = await import("node:crypto");
 const { createApp } = await import("../src/app.js");
+const { config } = await import("../src/config.js");
 const { pool } = await import("../src/db.js");
 
 const server = createApp().listen(0);
@@ -28,7 +29,7 @@ async function call(method, path, body, token) {
 }
 const stamp = Date.now();
 const register = (email, name = "Prueba Cumplimiento") =>
-  call("POST", "/api/auth/register", { email, password: "clave-segura-1", name, acceptLegal: true, legalVersion: "1.2" }).then((r) => r.json);
+  call("POST", "/api/auth/register", { email, password: "clave-segura-1", name, acceptLegal: true, legalVersion: config.legalVersion }).then((r) => r.json);
 const sqlFails = async (text, params) => { try { await pool.query(text, params); return false; } catch { return true; } };
 
 const admin = await register(`resp.${stamp}@knet.test`);

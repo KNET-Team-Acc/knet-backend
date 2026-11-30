@@ -7,6 +7,7 @@ process.env.LINKEDIN_CLIENT_ID ||= "mock-client";
 process.env.LINKEDIN_CLIENT_SECRET ||= "mock-secret";
 
 const { createApp } = await import("../src/app.js");
+const { config } = await import("../src/config.js");
 const { pool } = await import("../src/db.js");
 
 const SUB = `mock-sub-${Date.now()}`;
@@ -31,13 +32,13 @@ const ok = (cond, label) => { console.log(`${cond ? "✓" : "✗"} ${label}`); i
 const get = (p) => realFetch(BASE + p, { redirect: "manual" });
 
 async function start(scopes) {
-  const r = await get(`/api/auth/linkedin?scopes=${scopes}&legalVersion=1.2&returnTo=${encodeURIComponent(RETURN)}`);
+  const r = await get(`/api/auth/linkedin?scopes=${scopes}&legalVersion=${config.legalVersion}&returnTo=${encodeURIComponent(RETURN)}`);
   const loc = new URL(r.headers.get("location"));
   return { status: r.status, loc, state: loc.searchParams.get("state") };
 }
 
 try {
-  const bad = await get(`/api/auth/linkedin?legalVersion=1.2&returnTo=${encodeURIComponent("https://evil.example/")}`);
+  const bad = await get(`/api/auth/linkedin?legalVersion=${config.legalVersion}&returnTo=${encodeURIComponent("https://evil.example/")}`);
   ok(bad.status === 400, "returnTo fuera de CORS_ORIGIN → 400");
 
   const s1 = await start("work");
@@ -58,7 +59,7 @@ try {
   ok(ex.status === 200 && sess.accessToken && sess.created === true, "canje → sesión de una cuenta nueva");
   ok(JSON.stringify(sess.linkedinScopes) === JSON.stringify(["basic", "work", "skills"]), "solo se guardan los permisos válidos que marcó el usuario");
   ok(sess.user.name === "Laura Mock" && sess.user.role === "" && sess.user.company === "" && sess.user.linkedinConnected, "importa nombre; cargo y empresa quedan para el usuario");
-  ok(sess.user.legalVersion === "1.2" && sess.user.emailVerified && sess.user.photoUrl, "versión legal, correo verificado y foto");
+  ok(sess.user.legalVersion === config.legalVersion && sess.user.emailVerified && sess.user.photoUrl, "versión legal, correo verificado y foto");
 
   const again = await realFetch(BASE + "/api/auth/exchange", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }) });
   ok(again.status === 401, "el código no se puede canjear dos veces");

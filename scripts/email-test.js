@@ -10,6 +10,7 @@ process.env.LINKEDIN_CLIENT_ID ||= "mock-client";
 process.env.LINKEDIN_CLIENT_SECRET ||= "mock-secret";
 
 const { createApp } = await import("../src/app.js");
+const { config } = await import("../src/config.js");
 const { pool } = await import("../src/db.js");
 const { setTransport } = await import("../src/lib/mailer.js");
 
@@ -48,7 +49,7 @@ const stamp = Date.now();
 const mailA = `correo.a.${stamp}@knet.test`;
 const mailB = `correo.b.${stamp}@knet.test`;
 const mailC = `correo.c.${stamp}@knet.test`;
-const register = (email) => call("POST", "/api/auth/register", { email, password: "clave-segura-1", name: "Prueba Correo", acceptLegal: true, legalVersion: "1.2" });
+const register = (email) => call("POST", "/api/auth/register", { email, password: "clave-segura-1", name: "Prueba Correo", acceptLegal: true, legalVersion: config.legalVersion });
 const cleanup = [];
 
 try {
@@ -102,7 +103,7 @@ try {
   // ── Pre-registro + LinkedIn ──
   const c = await register(mailC); // alguien registra un correo ajeno y no lo verifica
   liEmail = mailC;
-  const start = await call("GET", `/api/auth/linkedin?legalVersion=1.2&returnTo=${encodeURIComponent("http://localhost:5173/")}`);
+  const start = await call("GET", `/api/auth/linkedin?legalVersion=${config.legalVersion}&returnTo=${encodeURIComponent("http://localhost:5173/")}`);
   const state = new URL(start.headers.get("location")).searchParams.get("state");
   const cb = await call("GET", `/api/auth/linkedin/callback?code=mock-code&state=${state}`);
   const code = new URL(cb.headers.get("location")).searchParams.get("knet_auth");

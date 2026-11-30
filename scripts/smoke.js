@@ -169,7 +169,7 @@ if (noCafe?.error !== "not_connected" || noMsg?.error !== "not_connected") { fai
 await check("quitar solicitud pendiente", "DELETE", `/api/me/connections/${pend.connection.id}`, undefined, [204]);
 
 // Entre usuarios reales: dos filas espejo. Escanear el QR del otro las crea pendientes; aceptar las conecta.
-const LEGAL_V = process.env.LEGAL_VERSION || "1.2";
+const LEGAL_V = process.env.LEGAL_VERSION || "1.3";
 const realUser = async (name) => (await sql(
   `INSERT INTO users (email, name, industry, role, company, legal_version) VALUES ($1, $2, 'tech', 'CTO', 'Acme', $3) RETURNING id`,
   [`smoke.${name.toLowerCase()}.${Date.now()}@knet.local`, `Smoke ${name}`, LEGAL_V])).rows[0].id;
@@ -613,8 +613,8 @@ userId = tmp.id;
 const out = await check("sin aceptación legal → 409", "GET", "/api/me", undefined, [409]);
 if (out?.error !== "legal_outdated" || !out?.required) { failed++; console.log("    ✗ debería ser legal_outdated con required"); }
 const acc = await check("consentimiento del usuario a borrar", "POST", "/api/me/consents",
-  { type: "aceptacion", documents: [{ id: "terminos", version: "1.2" }, { id: "privacidad", version: "1.2" }] }, [201]);
-if (acc?.legalVersion !== "1.2") { failed++; console.log("    ✗ la aceptación debería fijar legalVersion 1.2"); }
+  { type: "aceptacion", documents: [{ id: "terminos", version: LEGAL_V }, { id: "privacidad", version: LEGAL_V }] }, [201]);
+if (acc?.legalVersion !== LEGAL_V) { failed++; console.log(`    ✗ la aceptación debería fijar legalVersion ${LEGAL_V}`); }
 // Un usuario nuevo puede inscribirse en cualquiera de los 4 eventos reales
 for (const id of REAL_IDS) await check(`inscripción del usuario a borrar en ${id}`, "POST", `/api/me/registrations/${id}`, undefined, [201]);
 // Cambiar la industria del perfil cambia la agenda (con el usuario desechable, para no tocar los demo)
@@ -852,7 +852,7 @@ userId = demoId;
 // ───── Autenticación: registro → login → /api/me con Bearer → refresh rotatorio → logout ─────
 userId = null;
 const mail = `smoke.auth.${Date.now()}@knet.local`;
-const LEGAL = process.env.LEGAL_VERSION || "1.2";
+const LEGAL = process.env.LEGAL_VERSION || "1.3";
 await check("registro sin aceptar lo legal", "POST", "/api/auth/register", { email: mail, password: "clave-segura-1", name: "Smoke Auth", legalVersion: LEGAL }, [400]);
 await check("registro con versión legal vieja", "POST", "/api/auth/register", { email: mail, password: "clave-segura-1", name: "Smoke Auth", acceptLegal: true, legalVersion: "0.1" }, [409]);
 const reg = await check("registro", "POST", "/api/auth/register",

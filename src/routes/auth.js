@@ -232,7 +232,7 @@ async function fetchJson(url, init) {
   }
 }
 
-// GET /api/auth/linkedin?scopes=work,industry&legalVersion=1.2&returnTo=http://localhost:5173/
+// GET /api/auth/linkedin?scopes=work,industry&legalVersion=1.3&returnTo=http://localhost:5173/
 router.get("/linkedin", async (req, res) => {
   if (!linkedinEnabled()) throw new HttpError(503, "El acceso con LinkedIn no está configurado", "linkedin_unavailable");
   const q = z.object({
