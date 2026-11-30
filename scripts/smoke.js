@@ -303,6 +303,14 @@ if (qrAcc1?.xpAwarded !== 100 || qrAcc1?.connection?.status !== "accepted" || qr
   failed++; console.log(`    ✗ aceptar debería dar +100 XP a Ana y a Beto una sola vez: ${JSON.stringify(xpAB)}`);
 }
 
+// La tarjeta pública del otro usuario trae su avatar (knet-frontend#68): la conexión de Beto con Ana
+userId = beto;
+const betoConns = await check("conexiones de Beto (tarjeta de Ana con su avatar)", "GET", "/api/me/connections");
+const anaPeer = betoConns?.connections?.find((c) => c.contact?.userId === ana)?.contact;
+if (!isDeepStrictEqual(anaPeer?.avatar, avAna) || "email" in (anaPeer ?? {})) {
+  failed++; console.log(`    ✗ la tarjeta de Ana en las conexiones de Beto debería traer su avatar (sin correo): ${JSON.stringify(anaPeer?.avatar)}`);
+}
+
 // Directorio del evento y solicitudes por peerUserId (knet-backend#24)
 const dani = await realUser("Dani");
 await sql("INSERT INTO registrations (user_id, event_id) SELECT unnest($1::uuid[]), 'and' ON CONFLICT DO NOTHING", [[ana, beto, caro, dani]]);
@@ -312,6 +320,9 @@ const dirIds = (dir?.attendees ?? []).map((a) => a.userId), anaCard = dir?.atten
 if (dir?.eventId !== "and" || typeof dir?.total !== "number" || !dirIds.includes(ana) || !dirIds.includes(dani) || dirIds.includes(caro)
     || anaCard?.headline !== "CTO · Acme" || anaCard?.connection !== null || dir.attendees.some((a) => "email" in a)) {
   failed++; console.log("    ✗ el directorio debería listar a los demás inscritos (sin Caro ni correos) con su conexión");
+}
+if (!isDeepStrictEqual(anaCard?.avatar, avAna) || dir?.attendees?.find((a) => a.userId === dani)?.avatar !== null) {
+  failed++; console.log(`    ✗ el directorio debería traer el avatar de Ana y null para Dani (sin avatar): ${JSON.stringify(anaCard?.avatar)}`);
 }
 await sql(`INSERT INTO user_scopes (user_id, scope, granted) VALUES ($1, 'network', false)
            ON CONFLICT (user_id, scope) DO UPDATE SET granted = false`, [dani]);
