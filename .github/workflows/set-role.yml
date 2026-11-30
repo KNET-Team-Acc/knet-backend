@@ -1,0 +1,52 @@
+name: Cambiar rol de una cuenta
+
+# Da o quita permisos de organizador/admin en producción (Neon) sin tener la URL de la base en local:
+# Actions › «Cambiar rol de una cuenta» › Run workflow, con el correo de una cuenta ya registrada en
+# https://knet-frontend.vercel.app. Solo quien tiene permiso de escritura en el repo puede lanzarlo.
+# El repo es público: el correo se enmascara en los logs.
+on:
+  workflow_dispatch:
+    inputs:
+      email:
+        description: "Correo de la cuenta (debe existir en producción)"
+        required: true
+        type: string
+      role:
+        description: "Rol nuevo"
+        required: true
+        type: choice
+        options: [admin, organizer, attendee]
+        default: admin
+
+concurrency:
+  group: set-role-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  set-role:
+    name: npm run user:role en Neon
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: ${{ secrets.NEON_DATABASE_URL_UNPOOLED }}
+      NODE_ENV: production
+      JWT_SECRET: not-used-by-set-role
+      EMAIL: ${{ inputs.email }}
+      ROLE: ${{ inputs.role }}
+    steps:
+      - name: Comprobar el secreto y enmascarar el correo
+        run: |
+          echo "::add-mask::$EMAIL"
+          if [ -z "$DATABASE_URL" ]; then
+            echo "::error::Falta el secreto NEON_DATABASE_URL_UNPOOLED (DATABASE_URL_UNPOOLED de Vercel)"
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --omit=dev
+      - run: npm run user:role -- "$EMAIL" "$ROLE"
