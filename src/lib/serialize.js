@@ -166,6 +166,7 @@ export const toAttendee = (r, viewerId) => ({
   industry: r.industry,
   graphRole: r.graph_role ?? null,
   photoUrl: photoPath(r.id, r.photo_at),
+  avatar: r.avatar ?? null, // avatar ilustrado de su cuenta (forma de avatarSVG() del frontend; knet-frontend#68)
   interests: r.interests ?? [],
   connection: r.conn_id ? { id: r.conn_id, status: r.conn_status, direction: directionOf(r.requested_by, viewerId) } : null,
 });
@@ -180,6 +181,7 @@ export const toPeer = (u) => u && ({
   industry: u.industry,
   graphRole: u.graph_role ?? null,
   photoUrl: photoPath(u.id, u.photo_at), // solo la subida a KNET (relativa a la API)
+  avatar: u.avatar ?? null, // avatar ilustrado de su cuenta (knet-frontend#68)
   affinity: null,
   matchReason: "",
   interests: Array.isArray(u.interests) ? u.interests : [], // CONN_SELECT ya aplica el permiso «interests»
