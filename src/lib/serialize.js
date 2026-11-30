@@ -1,5 +1,6 @@
 /** Convierte filas snake_case de PostgreSQL en el JSON camelCase de la API. */
 import { photoPath } from "./avatar.js";
+import { publicAvatar } from "./rewards.js";
 import { levelInfo } from "./levels.js";
 
 export const initialsOf = (n) =>
@@ -166,7 +167,7 @@ export const toAttendee = (r, viewerId) => ({
   industry: r.industry,
   graphRole: r.graph_role ?? null,
   photoUrl: photoPath(r.id, r.photo_at),
-  avatar: r.avatar ?? null, // avatar ilustrado de su cuenta (forma de avatarSVG() del frontend; knet-frontend#68)
+  avatar: publicAvatar(r.avatar, r.xp), // avatar de su cuenta con solo lo que su XP desbloquea (marco, estilos)
   interests: r.interests ?? [],
   connection: r.conn_id ? { id: r.conn_id, status: r.conn_status, direction: directionOf(r.requested_by, viewerId) } : null,
 });
@@ -181,7 +182,7 @@ export const toPeer = (u) => u && ({
   industry: u.industry,
   graphRole: u.graph_role ?? null,
   photoUrl: photoPath(u.id, u.photo_at), // solo la subida a KNET (relativa a la API)
-  avatar: u.avatar ?? null, // avatar ilustrado de su cuenta (knet-frontend#68)
+  avatar: publicAvatar(u.avatar, u.xp), // avatar de su cuenta con solo lo que su XP desbloquea (marco, estilos)
   affinity: null,
   matchReason: "",
   interests: Array.isArray(u.interests) ? u.interests : [], // CONN_SELECT ya aplica el permiso «interests»

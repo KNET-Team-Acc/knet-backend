@@ -307,8 +307,35 @@ if (qrAcc1?.xpAwarded !== 100 || qrAcc1?.connection?.status !== "accepted" || qr
 userId = beto;
 const betoConns = await check("conexiones de Beto (tarjeta de Ana con su avatar)", "GET", "/api/me/connections");
 const anaPeer = betoConns?.connections?.find((c) => c.contact?.userId === ana)?.contact;
-if (!isDeepStrictEqual(anaPeer?.avatar, avAna) || "email" in (anaPeer ?? {})) {
-  failed++; console.log(`    ✗ la tarjeta de Ana en las conexiones de Beto debería traer su avatar (sin correo): ${JSON.stringify(anaPeer?.avatar)}`);
+// Ana tiene 100 XP: su marco «neon» (300 XP) no se muestra a los demás; el resto del avatar sí
+if (!isDeepStrictEqual(anaPeer?.avatar, { ...avAna, frame: null }) || "email" in (anaPeer ?? {})) {
+  failed++; console.log(`    ✗ la tarjeta de Ana en las conexiones de Beto debería traer su avatar sin el marco que no alcanza (sin correo): ${JSON.stringify(anaPeer?.avatar)}`);
+}
+// Solo se ve lo que la XP desbloquea: con XP de sobra, el marco y los estilos tal cual; sin ella, los básicos.
+// users.xp es la caché del total: se sube y se restaura solo para esta comprobación (el libro xp_ledger no se toca).
+{
+  const avRich = { gender: "hombre", skin: 1, hair: "cresta", hairColor: 2, outfit: 0, acc: "visor", beard: false, frame: "vip" };
+  userId = ana;
+  await check("Ana se pone estilos y marco de XP", "PATCH", "/api/me", { avatar: avRich });
+  userId = beto;
+  const poor = (await check("tarjeta de Ana sin la XP", "GET", "/api/me/connections"))?.connections?.find((c) => c.contact?.userId === ana)?.contact?.avatar;
+  if (!isDeepStrictEqual(poor, { ...avRich, hair: "corto", acc: "ninguno", frame: null })) {
+    failed++; console.log(`    ✗ sin la XP, la tarjeta debería mostrar el peinado y accesorio básicos y sin marco: ${JSON.stringify(poor)}`);
+  }
+  await sql("UPDATE users SET xp = xp + 1500 WHERE id = $1", [ana]);
+  try {
+    const rich = (await check("tarjeta de Ana con XP de sobra", "GET", "/api/me/connections"))?.connections?.find((c) => c.contact?.userId === ana)?.contact?.avatar;
+    if (!isDeepStrictEqual(rich, avRich)) { failed++; console.log(`    ✗ con la XP, la tarjeta debería mostrar el marco y los estilos: ${JSON.stringify(rich)}`); }
+    userId = ana;
+    await check("Ana se pone un marco que no existe", "PATCH", "/api/me", { avatar: { ...avRich, frame: "dorado" } });
+    userId = beto;
+    const fake = (await check("tarjeta de Ana con marco inexistente", "GET", "/api/me/connections"))?.connections?.find((c) => c.contact?.userId === ana)?.contact?.avatar;
+    if (fake?.frame !== null) { failed++; console.log(`    ✗ un marco que no existe no debería mostrarse: ${JSON.stringify(fake)}`); }
+  } finally {
+    await sql("UPDATE users SET xp = xp - 1500 WHERE id = $1", [ana]);
+  }
+  userId = ana;
+  await check("Ana vuelve a su avatar", "PATCH", "/api/me", { avatar: avAna });
 }
 
 // Directorio del evento y solicitudes por peerUserId (knet-backend#24)
@@ -321,7 +348,7 @@ if (dir?.eventId !== "and" || typeof dir?.total !== "number" || !dirIds.includes
     || anaCard?.headline !== "CTO · Acme" || anaCard?.connection !== null || dir.attendees.some((a) => "email" in a)) {
   failed++; console.log("    ✗ el directorio debería listar a los demás inscritos (sin Caro ni correos) con su conexión");
 }
-if (!isDeepStrictEqual(anaCard?.avatar, avAna) || dir?.attendees?.find((a) => a.userId === dani)?.avatar !== null) {
+if (!isDeepStrictEqual(anaCard?.avatar, { ...avAna, frame: null }) || dir?.attendees?.find((a) => a.userId === dani)?.avatar !== null) {
   failed++; console.log(`    ✗ el directorio debería traer el avatar de Ana y null para Dani (sin avatar): ${JSON.stringify(anaCard?.avatar)}`);
 }
 await sql(`INSERT INTO user_scopes (user_id, scope, granted) VALUES ($1, 'network', false)
