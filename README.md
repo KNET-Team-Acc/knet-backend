@@ -132,7 +132,7 @@ npm run smoke
 | `npm run consents:purge` | Vista previa de los consentimientos de titulares suprimidos con la retención vencida; `-- --execute --reason "…"` los purga y deja la auditoría. |
 | `npm run test:stream` | Prueba el SSE de `/api/me/stream`: eventos, heartbeat y reanudación. Con `EVENTS_PG_NOTIFY=true`, LISTEN/NOTIFY. |
 | `npm run parity` | Compara la agenda con `sessionsFor()` del frontend (`FRONTEND_DIR`, `../knet-frontend` por defecto) y, con la API en marcha, también su respuesta. |
-| `npm run user:role -- <correo> [attendee\|organizer\|admin]` | Muestra o cambia el rol de una cuenta (`users.account_role`). No hay endpoint para darse permisos: lo decide el equipo de KNET. |
+| `npm run user:role -- <correo> [attendee\|organizer\|admin]` | Muestra o cambia el rol de una cuenta (`users.account_role`). No hay endpoint para darse permisos: lo decide el equipo de KNET. Ojo: usa la `DATABASE_URL` de tu `.env` (en local, el Postgres de Docker). **En producción**, regístrate en https://knet-frontend.vercel.app y lanza el workflow «Cambiar rol de una cuenta» (Actions › Run workflow, con el correo y el rol); luego cierra sesión y vuelve a entrar. |
 
 Al terminar, `npm run db:seed:demo` muestra los UUID de los 4 usuarios demo (`demo.banca`, `demo.tech`, `demo.consultoria`, `demo.energia`). No tienen contraseña: solo se usan con `X-User-Id` en desarrollo.
 
