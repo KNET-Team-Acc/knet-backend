@@ -35,7 +35,7 @@ export function createApp() {
   api.use("/me/stream", streamAuthFromQuery);                   // EventSource: token por query
   api.use("/me", resolveUser(), meRouter);
   api.use("/ai", resolveUser(), requireLegal(), aiRouter);
-  api.use("/admin", resolveUser(), adminRouter);                // panel de creador de eventos: organizer/admin
+  api.use("/admin", resolveUser(), adminRouter);                // panel de creador de eventos: solo admin
   app.use("/api", api);
 
   app.use(notFound);
