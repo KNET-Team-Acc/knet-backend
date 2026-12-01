@@ -159,6 +159,7 @@ Todas están en [`.env.example`](.env.example) (desarrollo) y [`.env.production.
 | `QR_SECRET` · `QR_TTL_S` · `QR_SCAN_RATE_LIMIT` | Firma y vida de los QR dinámicos, escaneos por minuto | derivado de `JWT_SECRET` · `45` · `30` |
 | `CONN_REQUEST_RATE_LIMIT` | Solicitudes de conexión a otros usuarios reales por usuario y minuto | `20` |
 | `TOTEM_SECRET` | Clave de los tótems NFC. Vacía fuera de desarrollo = check-in NFC desactivado (`503`) | `knet-dev-totem` solo en desarrollo |
+| `CHECKIN_SECRET` | Firma de los QR estáticos de check-in de cada charla (knet-backend#44). Cambiarlo invalida los carteles impresos | derivado de `JWT_SECRET` |
 | `EMAIL_PROVIDER` · `RESEND_API_KEY` · `EMAIL_FROM` | Correo de verificación y recuperación: `resend` (API HTTP de [Resend](https://resend.com)), `log` (solo registra que se envió, nunca el enlace) o `none` (`503 email_unavailable`) | `log` en desarrollo, `none` fuera de él |
 | `APP_URL` | Frontend al que apuntan los enlaces del correo (`/#verify=…`, `/#reset=…`) | el primer origen de `CORS_ORIGIN` |
 | `EMAIL_VERIFY_TTL` · `PASSWORD_RESET_TTL` · `EMAIL_RATE_LIMIT` | Vida de los enlaces y correos por IP cada 15 min | `24h` · `30m` · `5` |
@@ -312,6 +313,7 @@ La cuenta admin es de gestión, no de asistente: `POST /api/me/registrations/:id
 | PUT | `/api/admin/events/:id/venue` | `{ venue }` con la forma de `VENUES` (zonas, nodos y pasillos); `null` lo quita |
 | GET / POST | `/api/admin/events/:id/speakers` | `{ name, role?, org?, session?, talk?, bio?, tags?, avatar? }`. 409 si el nombre se repite |
 | PATCH / DELETE | `/api/admin/events/:id/speakers/:sid` | Editar o quitar un speaker |
+| GET | `/api/admin/events/:id/checkin-codes` | QR de check-in para imprimir: `{ eventId, eventName, status, sessions: [{ ...charla, sessionCode, token }] }`. `token` es estático (no caduca, vale todo el evento) y firmado con `CHECKIN_SECRET`. Solo eventos del panel: uno del catálogo → 409 `catalog_event` (no tiene QR oficial) |
 | GET / POST | `/api/admin/events/:id/sessions` | Charla `{ day, time: "HH:MM", kind: Keynote\|Panel\|Taller\|Charla\|Networking, title, room?, speaker?, tag?, tags?, why? }` → `code` = `evento:día:slot`. `tags`: hasta 6 temas, del catálogo o propios (se limpian y no se repiten); `tag` queda como el primero |
 | PATCH / DELETE | `/api/admin/events/:id/sessions/:sid` | Editar (sin cambiar el día) o quitar una charla |
 | GET / POST | `/api/admin/events/:id/missions` | `{ type: presencial\|networking\|contenido\|quiz, title, condition?, xp (10–500) }` → misión `kind: "event"` para los inscritos |
@@ -365,7 +367,7 @@ La cuenta admin es de gestión, no de asistente: `POST /api/me/registrations/:id
 | POST | `/api/me/surveys/:eventId` | Encuesta de satisfacción `{ rating: 1–5, aspects?: { contenido: 1–5, … }, nps?: 0–10, best?: [..], comment?, sessionCode? }`. Una por evento (o charla); repetirla la reemplaza (201 / 200). Solo inscritos (403 `not_registered`) |
 | GET | `/api/topics` | Temas sugeridos para las charlas, sin sesión (`?q=texto`, `?limit=`): catálogo base + temas de los eventos y charlas publicados |
 | GET | `/api/me/checkins` | Mis check-ins (`?eventId=`) |
-| POST | `/api/me/checkins` | `{ sessionCode: "and:0:2", method?: "qr"\|"nfc"\|"manual" }`: +40 XP. 403 si no está inscrito |
+| POST | `/api/me/checkins` | `{ sessionCode?, token?, method?: "qr"\|"nfc"\|"manual" }`: +40 XP una vez por sesión. `token` = QR firmado de la sala (`knetc1.<evento:día:slot>.<firma>`, knet-backend#44); con `sessionCode` y `token`, el QR debe ser de esa charla. Las charlas de **eventos del panel** exigen el token: sin él, 400 `checkin_token_required`. Las del **catálogo** (agenda recomendada por la IA, sin QR oficial) siguen con solo `sessionCode`. 400 `invalid_checkin` (token mal formado o alterado, o token para un evento del catálogo), `wrong_session` (QR de otra charla del evento), `wrong_event` (QR de otro evento). 403 si no está inscrito, 409 si ya hizo check-in |
 | GET | `/api/me/missions` | Misiones de mi industria, comunes, grupales y las de los eventos en los que estoy inscrito (`kind: "event"`, con `eventId`), con su estado |
 | POST | `/api/me/missions/:code/complete` | Completa la misión y suma su XP |
 | GET | `/api/me/dossiers` | Todos mis dossiers |

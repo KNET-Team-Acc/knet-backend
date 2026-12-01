@@ -7,6 +7,7 @@
 import { randomBytes } from "node:crypto";
 import { Router } from "express";
 import { query, tx } from "../../db.js";
+import { signCheckinToken } from "../../lib/checkin-token.js";
 import { HttpError } from "../../lib/http.js";
 import { cleanTopics } from "../../lib/topics.js";
 import { toAdminEvent, toAdminSession, toAdminSpeaker, toMission } from "../../lib/serialize.js";
@@ -340,6 +341,20 @@ router.get("/:id/sessions", async (req, res) => {
   const { rows } = await query(
     "SELECT * FROM sessions WHERE event_id = $1 AND industry IS NULL ORDER BY day_index, start_time, slot", [req.params.id]);
   res.json({ sessions: rows.map(toAdminSession) });
+});
+
+/* QR de check-in de cada charla para imprimir en la sala (knet-backend#44, knet-frontend#107): token estático firmado.
+   Solo eventos del panel: los del catálogo tienen una agenda recomendada por la IA y no emiten QR oficial (409). */
+router.get("/:id/checkin-codes", async (req, res) => {
+  const ev = await editable({ query }, req.params.id, req.user);
+  if (!ev.owner_id) throw new HttpError(409, "Los eventos del catálogo no tienen QR oficial de check-in: su agenda la recomienda la IA a cada persona", "catalog_event");
+  const { rows: [info] } = await query("SELECT name FROM events WHERE id = $1", [ev.id]);
+  const { rows } = await query(
+    "SELECT * FROM sessions WHERE event_id = $1 AND industry IS NULL ORDER BY day_index, start_time, slot", [ev.id]);
+  res.json({
+    eventId: ev.id, eventName: info.name, status: ev.status,
+    sessions: rows.map((s) => { const x = toAdminSession(s); return { ...x, sessionCode: s.code, token: signCheckinToken(s.code) }; }),
+  });
 });
 
 router.post("/:id/sessions", async (req, res) => {
