@@ -110,6 +110,10 @@ if (!cons.chain.valid) failed++;
 await check("check-in", "POST", "/api/me/checkins", { sessionCode: "and:0:1", method: "qr" }, [201, 409]);
 await check("check-in repetido", "POST", "/api/me/checkins", { sessionCode: "and:0:1" }, [409]);
 await check("mis check-ins", "GET", "/api/me/checkins");
+// knet-backend#44: los eventos del catálogo no emiten QR oficial; un token inventado no sirve
+const ckBad = await check("check-in con token inventado → 400", "POST", "/api/me/checkins", { token: "knetc1.and:0:2.firma-falsa" }, [400]);
+if (ckBad?.error !== "invalid_checkin") { failed++; console.log("    ✗ debería ser invalid_checkin"); }
+await check("check-in sin código ni token → 400", "POST", "/api/me/checkins", {}, [400]);
 
 await check("misiones", "GET", "/api/me/missions");
 await check("completar misión", "POST", "/api/me/missions/energia-m0/complete", undefined, [201, 409]);
@@ -725,7 +729,32 @@ userId = demoId;
   if (!myMs?.missions?.some((m) => m.code === mi.mission.code && m.kind === "event" && m.eventId === evId)) { failed++; console.log("    ✗ la misión del evento debería salir para el inscrito"); }
   const done = await check("completar la misión del evento", "POST", `/api/me/missions/${mi.mission.code}/complete`, undefined, [201]);
   if (done?.xpAwarded !== 120) { failed++; console.log("    ✗ la misión del evento debería sumar 120 XP"); }
-  await check("check-in en una charla creada", "POST", "/api/me/checkins", { sessionCode: `${evId}:0:0` }, [201]);
+  // Check-in con QR firmado (knet-backend#44): el código predecible ya no basta en una charla del panel
+  const noTok = await check("check-in solo con el código de una charla creada → 400", "POST", "/api/me/checkins", { sessionCode: `${evId}:0:0` }, [400]);
+  if (noTok?.error !== "checkin_token_required") { failed++; console.log("    ✗ debería ser checkin_token_required"); }
+  await check("una cuenta asistente no ve los QR de check-in", "GET", `/api/admin/events/${evId}/checkin-codes`, undefined, [403]);
+  userId = orgA;
+  const codes = await check("QR de check-in de las charlas (admin)", "GET", `/api/admin/events/${evId}/checkin-codes`);
+  const tok = (code) => codes?.sessions?.find((x) => x.sessionCode === code)?.token;
+  if (codes?.sessions?.length !== 3 || !codes.sessions.every((x) => /^knetc1\.[a-z0-9]+:\d+:\d+\.[\w-]{43}$/.test(x.token)) || !codes.eventName) {
+    failed++; console.log(`    ✗ debería traer las 3 charlas con su token firmado: ${JSON.stringify(codes?.sessions?.map((x) => x.token))}`);
+  }
+  const again = await check("los QR son estáticos (se pueden imprimir)", "GET", `/api/admin/events/${evId}/checkin-codes`);
+  if (again?.sessions?.[0]?.token !== codes?.sessions?.[0]?.token) { failed++; console.log("    ✗ el token de una charla no debería cambiar"); }
+  const catCodes = await check("evento del catálogo sin QR oficial → 409", "GET", "/api/admin/events/and/checkin-codes", undefined, [409]);
+  if (catCodes?.error !== "catalog_event") { failed++; console.log("    ✗ debería ser catalog_event"); }
+  userId = att;
+  const t00 = tok(`${evId}:0:0`), t01 = tok(`${evId}:0:1`);
+  const forged = t00 && t00.replace(`${evId}:0:0`, `${evId}:0:1`);
+  const fk = await check("token con la firma de otra charla → 400", "POST", "/api/me/checkins", { token: forged }, [400]);
+  if (fk?.error !== "invalid_checkin") { failed++; console.log("    ✗ un token alterado debería ser invalid_checkin"); }
+  const ws = await check("QR de otra charla del evento → 400", "POST", "/api/me/checkins", { sessionCode: `${evId}:0:0`, token: t01 }, [400]);
+  if (ws?.error !== "wrong_session") { failed++; console.log("    ✗ debería ser wrong_session"); }
+  const we = await check("QR de otro evento → 400", "POST", "/api/me/checkins", { sessionCode: "and:0:1", token: t00 }, [400]);
+  if (we?.error !== "wrong_event") { failed++; console.log("    ✗ debería ser wrong_event"); }
+  const okCk = await check("check-in con el QR firmado de la charla", "POST", "/api/me/checkins", { sessionCode: `${evId}:0:0`, token: t00, method: "qr" }, [201]);
+  if (okCk?.xpAwarded !== 40 || okCk?.checkin?.sessionCode !== `${evId}:0:0`) { failed++; console.log("    ✗ el check-in firmado debería sumar 40 XP"); }
+  await check("mismo QR otra vez → 409 (XP una sola vez)", "POST", "/api/me/checkins", { token: t00 }, [409]);
 
   // Aforo, bloqueo al llenarse, inscritos, encuestas y varios temas por charla (knet-backend#27)
   const att2 = await legalUser("Asistente2", "attendee"), att3 = await legalUser("Asistente3", "attendee"), att4 = await legalUser("Asistente4", "attendee");

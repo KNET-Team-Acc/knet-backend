@@ -17,6 +17,8 @@ const jwtSecret = process.env.JWT_SECRET || (nodeEnv === "production" ? "" : DEV
 if (!jwtSecret) throw new Error("Falta JWT_SECRET: es obligatorio con NODE_ENV=production");
 // Sin QR_SECRET se deriva uno de JWT_SECRET (así un despliegue existente no deja de arrancar)
 const qrSecret = process.env.QR_SECRET || createHmac("sha256", jwtSecret).update("knet-qr").digest("base64url");
+// Igual para los QR estáticos de check-in de cada charla (knet-backend#44). Cambiarlo invalida los carteles impresos
+const checkinSecret = process.env.CHECKIN_SECRET || createHmac("sha256", jwtSecret).update("knet-checkin").digest("base64url");
 
 export const config = {
   port: Number(process.env.PORT || 4000),
@@ -58,6 +60,8 @@ export const config = {
     scanRateLimit: Number(process.env.QR_SCAN_RATE_LIMIT || 30),           // escaneos por usuario y minuto
     // Sin TOTEM_SECRET, POST /api/events/:id/nfc-checkin responde 503 (en desarrollo hay uno por defecto)
     totemSecret: process.env.TOTEM_SECRET || (nodeEnv === "development" ? "knet-dev-totem" : ""),
+    // QR estático firmado de cada charla de un evento del panel (no caduca: sirve para imprimirlo)
+    checkinSecret,
   },
 
   // Solicitudes de conexión a otros usuarios reales (POST /api/me/connections con peerUserId)
