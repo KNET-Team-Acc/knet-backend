@@ -1,9 +1,9 @@
 /**
  * Historial del AI Concierge (knet-backend#19).
- *   GET    /api/me/concierge?limit=40  → { messages } en orden cronológico (los más recientes)
+ *   GET    /api/me/concierge?limit=40[&eventId=] → { messages } en orden cronológico (los más recientes)
  *   POST   /api/me/concierge { messages: [{ role, content, at? }] } → sube el chat que el navegador tenía
  *          sin cuenta (solo si el historial del servidor está vacío; si no, 409 history_exists)
- *   DELETE /api/me/concierge           → borra el historial
+ *   DELETE /api/me/concierge[?eventId=]          → borra el historial (el de un evento o todo) → { deleted }
  * Las preguntas nuevas se guardan solas desde POST /api/ai/chat.
  */
 import { Router } from "express";
@@ -14,10 +14,16 @@ import { HttpError } from "../../lib/http.js";
 
 const router = Router();
 
+// ?eventId=<id> = solo la conversación de ese evento; ?eventId= (vacío) = la conversación sin evento; sin el
+// parámetro = todas (cada mensaje trae su eventId)
+const eventFilter = z.object({ eventId: z.string().max(40).optional() });
+const byEvent = (eventId, at) => (eventId === undefined ? ["", []] : [` AND event_id IS NOT DISTINCT FROM $${at}`, [eventId || null]]);
+
 router.get("/", async (req, res) => {
-  const { limit } = z.object({ limit: z.coerce.number().int().min(1).max(CONCIERGE_KEEP).default(40) }).parse(req.query);
+  const { limit, eventId } = eventFilter.extend({ limit: z.coerce.number().int().min(1).max(CONCIERGE_KEEP).default(40) }).parse(req.query);
+  const [where, params] = byEvent(eventId, 3);
   const { rows } = await query(
-    "SELECT * FROM concierge_messages WHERE user_id = $1 ORDER BY id DESC LIMIT $2", [req.user.id, limit]);
+    `SELECT * FROM concierge_messages WHERE user_id = $1${where} ORDER BY id DESC LIMIT $2`, [req.user.id, limit, ...params]);
   res.json({ messages: rows.reverse().map(toConciergeMessage) });
 });
 
@@ -42,8 +48,11 @@ router.post("/", async (req, res) => {
   res.status(201).json({ saved });
 });
 
+// «Nueva conversación» del panel: ?eventId= borra solo la de ese evento; sin el parámetro, todo el historial
 router.delete("/", async (req, res) => {
-  const { rowCount } = await query("DELETE FROM concierge_messages WHERE user_id = $1", [req.user.id]);
+  const { eventId } = eventFilter.parse(req.query);
+  const [where, params] = byEvent(eventId, 2);
+  const { rowCount } = await query(`DELETE FROM concierge_messages WHERE user_id = $1${where}`, [req.user.id, ...params]);
   res.json({ deleted: rowCount });
 });
 

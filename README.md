@@ -403,9 +403,9 @@ La cuenta admin es de gestión, no de asistente: `POST /api/me/registrations/:id
 | Método | Ruta | Descripción |
 |---|---|---|
 | POST | `/api/ai/chat` | AI Concierge. `{ message, history?, save?, eventId?, day?, lang? }` → `{ reply, sources, messageIds }`. La agenda del día (variante de la industria) y los speakers van en el prompt; `sources` lista las sesiones citadas. La pregunta y la respuesta se guardan en el historial (`save: false` para no hacerlo); sin `history`, el contexto sale de ahí (últimos 12 turnos, ≤ 2000 caracteres) |
-| GET | `/api/me/concierge` | `?limit=40` → `{ messages: [{ id, role, content, sources, eventId, at }] }` en orden cronológico (se guardan los últimos 200) |
+| GET | `/api/me/concierge` | `?limit=40[&eventId=]` → `{ messages: [{ id, role, content, sources, eventId, at }] }` en orden cronológico (se guardan los últimos 200). `eventId` = solo la conversación de ese evento (vacío = sin evento) |
 | POST | `/api/me/concierge` | `{ messages: [{ role, content }] }` (1–40): sube el chat que el navegador tenía sin cuenta. Solo con el historial vacío (409 `history_exists`) |
-| DELETE | `/api/me/concierge` | Borra el historial del Concierge |
+| DELETE | `/api/me/concierge` | `[?eventId=]` → `{ deleted }`: borra la conversación de un evento («Nueva conversación» del panel) o, sin el parámetro, todo el historial |
 | POST | `/api/ai/simulate` | Simulador de networking. `{ contactId \| contactName, message, history?, lang? }` → `{ reply }` en la voz del contacto |
 | POST | `/api/ai/dossier` | `{ eventId, lang? }` → `{ dossier }` con `content.generatedBy: "ai"` y `content.paraTi`, a partir de check-ins, conexiones y XP reales |
 | GET | `/api/me/stream` | Server-Sent Events del usuario (`connection.request`, `connection.accepted`, `connection.removed`, `message.new`, `coffee.updated`, `notification.new`, `notification.read`) |

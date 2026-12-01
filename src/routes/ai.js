@@ -1,8 +1,11 @@
 /**
  * Funciones de IA del panel (autenticadas, con la versión legal vigente y rate limit por usuario):
- *  - POST /api/ai/chat      AI Concierge con RAG ligero: sesiones y speakers reales del evento en el prompt. Cada
- *                           pregunta y respuesta se guardan en concierge_messages (GET /api/me/concierge); sin
- *                           `history` en el cuerpo, el historial sale de ahí (mismos límites: 12 turnos, 2000 car.).
+ *  - POST /api/ai/chat      AI Concierge con RAG: en cada llamada el <contexto> real del evento activo (sesiones del
+ *                           día con sala y speakers, check-ins, próxima sesión, misiones con progreso, matches y
+ *                           conexiones) es la única fuente de verdad (src/lib/concierge-guard.js: reglas, historial
+ *                           limpio y control de la respuesta). Cada pregunta y respuesta se guardan en
+ *                           concierge_messages (GET /api/me/concierge); sin `history` en el cuerpo, el historial
+ *                           sale de ahí, solo el del mismo evento (12 mensajes, 2000 car.).
  *  - POST /api/ai/simulate  Simulador de networking: el contacto responde en un chat 1:1.
  *  - POST /api/ai/dossier   Dossier redactado por el LLM con check-ins, conexiones y XP reales; se guarda en dossiers.
  * Al proveedor solo se envía lo que cubren los permisos del usuario (aiProfile); nunca correo ni ids.
@@ -15,6 +18,7 @@ import { config } from "../config.js";
 import { pool, query, tx } from "../db.js";
 import { generate } from "../lib/ai.js";
 import { loadConciergeHistory, saveConciergeTurn } from "../lib/concierge.js";
+import { buildConciergeContext, cleanHistory, conciergeSystem, guardReply } from "../lib/concierge-guard.js";
 import { dossierSummary, saveDossier } from "../lib/dossier.js";
 import { HttpError } from "../lib/http.js";
 import { aiProfile, conciergeExtras, eventContext } from "../lib/queries.js";
@@ -62,37 +66,34 @@ const chatSchema = z.object({
 
 router.post("/chat", async (req, res) => {
   const body = chatSchema.parse(req.body ?? {});
-  const [{ profile, scopes }, ctx, stored] = await Promise.all([
+  const [{ profile, scopes }, ctx] = await Promise.all([
     aiProfile(pool, req.user), eventContext(pool, req.user, body.eventId, body.day),
-    body.history ? null : loadConciergeHistory(pool, req.user.id, HISTORY_MAX),
   ]);
-  const extras = await conciergeExtras(pool, req.user, scopes, ctx?.event?.id ?? null);
-  const sessions = (ctx?.sessions ?? []).map((s) => ({ code: s.code, hora: s.time, tipo: s.kind, titulo: s.title, sala: s.room, porQue: s.why || undefined, checkIn: s.checkedIn }));
-  const system = [
-    "Eres el AI Concierge de KNET, el asistente de un asistente a un Summit de tecnología y negocios en Colombia.",
-    "Ayudas con su agenda, qué sesión sigue, speakers, networking, misiones y logística del evento.",
-    "Usa SOLO los datos del bloque <contexto> para hablar de sesiones, horas, salas, speakers, asistentes y misiones. No inventes sesiones ni personas.",
-    "Para networking o matches, recomienda personas de `asistentesDelEvento` (prioriza intereses en común y a quien aún no es su conexión) o speakers, y explica en una frase por qué. Si la lista está vacía, dile que aún no hay otros asistentes inscritos que compartan su red y que puede conectar escaneando la credencial QR en «Mi red».",
-    "Para misiones, recomienda de `misionesPendientes` las que encajen con su agenda o sus intereses, con su XP.",
-    "Si te preguntan algo del evento que no está en el contexto, dilo y sugiere revisar la agenda en el panel.",
-    "Cuando recomiendes una sesión, cita su título exacto, la hora y la sala.",
-    "Sé breve: 1 a 4 frases, sin Markdown ni listas largas. No pidas ni repitas datos sensibles (salud, creencias, finanzas).",
-    LANG_RULE[body.lang],
-    `<contexto>\n${json({
-      asistente: profile,
-      evento: ctx ? { nombre: ctx.event.name, ciudad: ctx.event.city, recinto: ctx.event.venue_name, fechas: ctx.event.date_label, dia: ctx.day + 1, diasTotales: ctx.event.days } : null,
-      sesionesDelDia: sessions,
-      speakers: (ctx?.speakers ?? []).map((s) => ({ nombre: s.name, cargo: s.role, org: s.org, sesion: s.session_label, charla: s.talk })),
-      asistentesDelEvento: scopes.network ? extras.attendees : "sin permiso «network»: no se pueden sugerir personas",
-      conexionesAceptadas: extras.connections,
-      misionesPendientes: extras.missions,
-    })}\n</contexto>`,
-  ].join("\n");
-  const { text } = await generate({ system, messages: turns(body.history ?? stored, body.message), maxTokens: 1024, effort: "low" });
-  const sources = sessions.filter((s) => text.includes(s.titulo)).map((s) => ({ code: s.code, title: s.titulo, time: s.hora, room: s.sala }));
+  const eventId = ctx?.event?.id ?? null;
+  // Historial del mismo evento (nunca se mezclan conversaciones de eventos distintos), sin auto-correcciones
+  const [extras, stored] = await Promise.all([
+    conciergeExtras(pool, req.user, scopes, eventId),
+    body.history ? null : loadConciergeHistory(pool, req.user.id, HISTORY_MAX, eventId),
+  ]);
+  const context = buildConciergeContext({ profile, scopes, ctx, extras });
+  const system = conciergeSystem(context, body.lang);
+  const hist = cleanHistory(body.history ?? stored);
+  // Si la respuesta se auto-corrige del todo o cita algo que no está en el contexto, se reintenta una vez sin
+  // historial (la causa habitual es un turno viejo); si sigue mal → 503 y el frontend usa su respuesta local.
+  let guarded = null;
+  for (const messages of [turns(hist, body.message), turns([], body.message)]) {
+    const { text: raw } = await generate({ system, messages, maxTokens: 1024, effort: "low" });
+    guarded = guardReply(raw, context);
+    if (guarded.ok) break;
+    console.error(`[IA] respuesta del Concierge descartada (${guarded.reason})`);
+    if (!hist.length) break;
+  }
+  if (!guarded.ok) throw new HttpError(503, "La IA no está disponible ahora", "ai_unavailable");
+  const text = guarded.text;
+  const sources = context.sesionesDelDia.filter((s) => text.includes(s.titulo)).map((s) => ({ code: s.code, title: s.titulo, time: s.hora, room: s.sala ?? "" }));
   // Solo se guarda lo que sí respondió el modelo (un 503 no deja una pregunta sin respuesta en el historial)
-  const saved = body.save ? await saveConciergeTurn(pool, req.user.id, ctx?.event?.id ?? body.eventId ?? null, body.message, text, sources) : null;
-  res.json({ reply: text, sources, ...(saved ? { messageIds: saved } : {}) });
+  const saved = body.save ? await saveConciergeTurn(pool, req.user.id, eventId, body.message, text, sources) : null;
+  res.json({ reply: text, sources, eventId, ...(saved ? { messageIds: saved } : {}) });
 });
 
 // POST /api/ai/simulate { contactId | contactName, message, history?, lang? } → { reply }
