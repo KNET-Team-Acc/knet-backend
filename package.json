@@ -11,6 +11,7 @@
     "db:seed": "node db/seed.js",
     "db:seed:demo": "node db/seed.js --demo",
     "db:reset": "node db/migrate.js --reset && node db/seed.js",
+    "test": "node --test \"test/**/*.test.js\"",
     "smoke": "node scripts/smoke.js",
     "test:linkedin": "node scripts/linkedin-mock.js",
     "test:ai": "node scripts/ai-mock.js",

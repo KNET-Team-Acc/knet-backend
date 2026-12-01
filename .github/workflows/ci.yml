@@ -35,6 +35,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: npm test
       - run: npm run db:migrate
       - run: npm run db:seed:demo
       - name: Arrancar la API

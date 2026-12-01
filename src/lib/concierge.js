@@ -1,6 +1,6 @@
 /**
- * Historial del AI Concierge (concierge_messages). Se guarda por usuario; event_id es el evento sobre el que
- * preguntó (el chat del panel es uno solo para todos sus eventos, igual que A.chat en el frontend).
+ * Historial del AI Concierge (concierge_messages). Se guarda por usuario y evento (event_id = evento sobre el que
+ * preguntó): la conversación de cada evento es independiente, en el modelo y en el panel del frontend.
  */
 
 export const CONCIERGE_KEEP = 200; // mensajes que se conservan por usuario (los más viejos se borran)
@@ -8,10 +8,14 @@ const MAX_CONTENT = 2000;
 
 const clip = (s) => String(s ?? "").trim().slice(0, MAX_CONTENT);
 
-/** Últimos `max` mensajes en orden cronológico, con la forma de `history` de /api/ai/chat */
-export async function loadConciergeHistory(db, userId, max) {
+/**
+ * Últimos `max` mensajes del mismo evento en orden cronológico, con la forma de `history` de /api/ai/chat.
+ * eventId null = la conversación sin evento. Nunca mezcla conversaciones de eventos distintos.
+ */
+export async function loadConciergeHistory(db, userId, max, eventId = null) {
   const { rows } = await db.query(
-    "SELECT role, content FROM concierge_messages WHERE user_id = $1 ORDER BY id DESC LIMIT $2", [userId, max]);
+    `SELECT role, content FROM concierge_messages WHERE user_id = $1 AND event_id IS NOT DISTINCT FROM $3
+      ORDER BY id DESC LIMIT $2`, [userId, max, eventId]);
   return rows.reverse().map((r) => ({ role: r.role, content: r.content }));
 }
 

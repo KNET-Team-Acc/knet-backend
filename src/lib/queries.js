@@ -97,7 +97,7 @@ export async function eventContext(db, user, eventId, day) {
  */
 export async function conciergeExtras(db, user, scopes, eventId) {
   const mine = (user.interests || []).map((x) => String(x).toLowerCase());
-  const [att, conns, missions] = await Promise.all([
+  const [att, conns, missions, done, peers] = await Promise.all([
     scopes.network && eventId ? db.query(
       `SELECT u.name, u.role, u.company,
               CASE WHEN COALESCE(si.granted, true) THEN
@@ -121,14 +121,36 @@ export async function conciergeExtras(db, user, scopes, eventId) {
                 ELSE true END)
         ORDER BY CASE m.kind WHEN 'event' THEN 0 WHEN 'industry' THEN 1 WHEN 'common' THEN 2 ELSE 3 END, m.sort_order
         LIMIT 6`, [user.id, user.industry]),
+    // Misiones ya completadas (progreso real del usuario)
+    db.query(
+      `SELECT m.title, m.xp FROM mission_progress p JOIN missions m ON m.code = p.mission_code
+        WHERE p.user_id = $1 ORDER BY p.completed_at DESC LIMIT 10`, [user.id]),
+    // Conexiones aceptadas: usuarios reales que comparten su red (sin correo ni ids) y contactos del catálogo
+    scopes.network ? db.query(
+      `SELECT COALESCE(u.name, ct.name) AS name, COALESCE(u.role, ct.headline) AS role, u.company,
+              CASE WHEN u.id IS NULL THEN ARRAY(SELECT x FROM unnest(ct.interests) x WHERE lower(x) = ANY($2::text[]))
+                   WHEN COALESCE(si.granted, true) THEN ARRAY(SELECT x FROM unnest(u.interests) x WHERE lower(x) = ANY($2::text[]))
+                   ELSE '{}'::text[] END AS common
+         FROM connections c
+         LEFT JOIN users u ON u.id = c.peer_user_id
+         LEFT JOIN contacts ct ON ct.id = c.contact_id
+         LEFT JOIN user_scopes sn ON sn.user_id = u.id AND sn.scope = 'network'
+         LEFT JOIN user_scopes si ON si.user_id = u.id AND si.scope = 'interests'
+        WHERE c.user_id = $1 AND c.status = 'accepted' AND (u.id IS NULL OR (u.account_role <> 'admin' AND COALESCE(sn.granted, true)))
+        ORDER BY c.accepted_at DESC LIMIT 10`, [user.id, mine]) : { rows: [] },
   ]);
+  const short = (n) => String(n || "").split(/\s+/).slice(0, 2).join(" ");
   return {
     attendees: att.rows.map((a) => ({
-      nombre: String(a.name || "").split(/\s+/).slice(0, 2).join(" "), cargo: a.role || undefined, empresa: a.company || undefined,
+      nombre: short(a.name), cargo: a.role || undefined, empresa: a.company || undefined,
       interesesEnComun: a.common?.length ? a.common : undefined,
       conexion: a.conn === "accepted" ? "conectados" : a.conn === "pending" ? "solicitud pendiente" : undefined,
     })),
     connections: scopes.network ? conns.rows[0]?.n ?? 0 : undefined,
+    connectionList: scopes.network ? peers.rows.map((p) => ({
+      nombre: short(p.name), cargo: p.role || undefined, empresa: p.company || undefined, interesesEnComun: p.common?.length ? p.common : undefined,
+    })) : undefined,
     missions: missions.rows.map((m) => ({ titulo: m.title, detalle: m.subtitle || undefined, xp: m.xp })),
+    missionsDone: done.rows.map((m) => ({ titulo: m.title, xp: m.xp })),
   };
 }
