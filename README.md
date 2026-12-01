@@ -38,10 +38,10 @@
 9. [Endpoints](#endpoints)
 10. [IA (Claude)](#ia-claude)
 11. [Tiempo real (SSE)](#tiempo-real-sse)
-12. [Modelo de datos](#modelo-de-datos)
-13. [Pruebas y CI](#pruebas-y-ci)
-14. [Despliegue](#despliegue)
-15. [Hoja de ruta](#hoja-de-ruta)
+12. [Modelo de dominio / Entidades del sistema](#modelo-de-dominio--entidades-del-sistema)
+13. [Modelo de datos](#modelo-de-datos)
+14. [Pruebas y CI](#pruebas-y-ci)
+15. [Despliegue](#despliegue)
 16. [Equipo](#equipo)
 17. [Licencia](#licencia)
 
@@ -250,6 +250,10 @@ knet-backend/
 - **Desarrollo:** solo con `NODE_ENV=development` se acepta `X-User-Id: <uuid>` y, sin nada, el usuario demo `DEMO_USER_EMAIL`. En cualquier otro entorno, sin token responde 401. El catálogo (`/api/events`, `/api/contacts`) es público: sin sesión no trae `registered` ni `locked`.
 - **Rate limits:** `/login`, `/register` y `/exchange` por IP (`AUTH_RATE_LIMIT` cada 15 min → 429 `rate_limited`). Detrás de un proxy, define `TRUST_PROXY`.
 
+> **Decisión: cargo y empresa de LinkedIn (knet-backend#19).** *Sign In with LinkedIn using OpenID Connect*, el único producto de autoservicio, solo entrega en `/v2/userinfo` `sub`, `name`, `given_name`, `family_name`, `picture`, `locale`, `email` y `email_verified`. El cargo y la empresa salen de las posiciones del perfil, y las API que las exponen exigen aprobación como partner de LinkedIn o están limitadas a casos y regiones concretos: no hay un scope que KNET pueda pedir hoy. El usuario sigue escribiendo cargo y empresa en el onboarding (quedan como `manual` en `field_sources`), y se vuelve a evaluar si Accenture consigue acceso de partner. El flujo ya guarda qué campos autorizó el usuario (`autorizacion_linkedin`), así que importar más no cambiaría el registro de consentimientos.
+
+> Las cuentas demo son compartidas, así que `DELETE /api/me` las rechaza a propósito. Con el login real ya no se usan fuera de desarrollo.
+
 ---
 
 ## Endpoints
@@ -447,9 +451,174 @@ es.addEventListener("connection.accepted", (e) => console.log(JSON.parse(e.data)
 
 ---
 
+## Modelo de dominio / Entidades del sistema
+
+Las entidades de negocio de KNET y sus relaciones, tal como están hoy en `db/migrations/` (`001`–`012`). Es una vista de dominio: muestra los atributos principales y deja fuera las tablas de autenticación, cumplimiento, cafés y chat (están en [Modelo de datos](#modelo-de-datos)).
+
+```mermaid
+erDiagram
+    User |o--o{ Event : "crea (owner_id)"
+    User ||--o{ Registration : "se inscribe"
+    Event ||--o{ Registration : "tiene inscritos"
+    Event ||--o{ EventDay : "dura"
+    EventDay ||--o{ Session : "agenda del dia"
+    Event ||--o{ Speaker : "presenta"
+    Speaker |o..o{ Session : "por nombre"
+    User ||--o{ CheckIn : "registra"
+    Event ||--o{ CheckIn : "en el evento"
+    Session ||..o{ CheckIn : "por session_code"
+    User ||--o{ SessionQuestion : "pregunta"
+    Event ||--o{ SessionQuestion : "en el evento"
+    Session ||..o{ SessionQuestion : "por session_code"
+    User ||--o{ Connection : "user_id"
+    User |o--o{ Connection : "peer_user_id"
+    Contact |o--o{ Connection : "contact_id"
+    Event |o--o{ Connection : "event_id"
+    User ||--o{ Dossier : "genera"
+    Event ||--o{ Dossier : "resume"
+    Event |o--o{ Mission : "kind event"
+    User ||--o{ MissionProgress : "completa"
+    Mission ||--o{ MissionProgress : "completada por"
+
+    User {
+        uuid id PK
+        text email UK
+        text name
+        text role "cargo"
+        text company
+        text industry FK
+        text account_role "attendee, organizer o admin"
+        text graph_role "client, expert, speaker, partner o NULL"
+        integer xp "total de xp_ledger"
+        jsonb avatar
+        text linkedin_sub UK
+        text legal_version
+        timestamptz email_verified_at
+    }
+    Event {
+        text id PK "bog, med, and..."
+        text name
+        text kind "real, demo o exclusive"
+        text city
+        text venue_name
+        smallint min_level "1 a 5"
+        integer capacity
+        uuid owner_id FK "NULL en el catalogo"
+        text status "draft o published"
+        jsonb info
+        jsonb venue "recinto 3D"
+    }
+    Registration {
+        uuid user_id PK, FK
+        text event_id PK, FK
+        timestamptz created_at
+    }
+    EventDay {
+        text event_id PK, FK
+        smallint day_index PK
+        date date
+    }
+    Session {
+        integer id PK
+        text code "evento:dia:slot"
+        text event_id FK
+        smallint day_index FK
+        smallint slot
+        text start_time "HH:MM"
+        text kind
+        text title
+        text room
+        text speaker "nombre del ponente"
+        text industry FK "NULL = generica"
+    }
+    Speaker {
+        integer id PK
+        text event_id FK
+        text name "unico por evento"
+        text role
+        text org
+        text talk
+        text bio
+    }
+    CheckIn {
+        bigint id PK
+        uuid user_id FK
+        text event_id FK
+        text session_code "unico por usuario"
+        text method "qr, nfc o manual"
+        text totem_id "si fue por NFC"
+        timestamptz created_at
+    }
+    SessionQuestion {
+        bigint id PK
+        uuid user_id FK
+        text event_id FK
+        text session_code
+        text text "3 a 500 caracteres"
+        timestamptz created_at
+    }
+    Contact {
+        integer id PK
+        text name UK
+        text headline
+        text industry FK
+        smallint affinity "0 a 100"
+    }
+    Connection {
+        bigint id PK
+        uuid user_id FK
+        integer contact_id FK "o peer_user_id"
+        uuid peer_user_id FK "o contact_id"
+        uuid requested_by FK
+        text status "pending o accepted"
+        text source "request, match o qr"
+        text event_id FK
+        timestamptz accepted_at
+    }
+    Dossier {
+        bigint id PK
+        uuid user_id FK
+        text event_id FK
+        jsonb content "ideas, plan de 30 dias, notas"
+        timestamptz generated_at
+    }
+    Mission {
+        text code PK
+        text kind "industry, common, group o event"
+        text industry FK "solo kind industry"
+        text event_id FK "solo kind event"
+        text title
+        integer xp
+        jsonb goal "objetivo verificable"
+    }
+    MissionProgress {
+        uuid user_id PK, FK
+        text mission_code PK, FK
+        timestamptz completed_at
+    }
+```
+
+| Entidad | Tabla | Notas |
+|---|---|---|
+| User | `users` | `account_role` da acceso al panel de admin; `xp` es el total en caché de `xp_ledger`. |
+| Event | `events` | Los del catálogo no tienen `owner_id`; los creados en el panel tienen dueño y `status`. |
+| Registration | `registrations` | Inscripción de un usuario a un evento (clave `user_id` + `event_id`). |
+| EventDay / Session | `event_days` / `sessions` | Una sesión pertenece a un día del evento. `code` = `evento:día:slot`; puede haber variantes por `industry` con el mismo código. |
+| Speaker | `speakers` | Ponente de un evento. `sessions.speaker` guarda su nombre (texto), no una FK. |
+| CheckIn | `checkins` | Uno por usuario y sesión; `method` `qr`, `nfc` (con `totem_id`) o `manual`. |
+| SessionQuestion | `session_questions` | Pregunta de un asistente en una sesión, sin ligar a un speaker. |
+| Contact | `contacts` | Personas del catálogo (matches) que todavía no son usuarios. |
+| Connection | `connections` | Apunta a un `Contact` **o** a otro `User` (`peer_user_id`), nunca a ambos. Entre usuarios reales hay dos filas espejo y `requested_by` dice quién la pidió. |
+| Dossier | `dossiers` | Uno por usuario y evento, generado con IA. |
+| Mission / MissionProgress | `missions` / `mission_progress` | `goal` es el objetivo verificable; `mission_progress` es el completado por usuario. La XP queda además en `xp_ledger`, sin duplicados. |
+
+Las líneas continuas son claves foráneas. Las punteadas son vínculos lógicos sin FK: `checkins` y `session_questions` apuntan a la sesión por `session_code`, y `sessions.speaker` al ponente por nombre.
+
+---
+
 ## Modelo de datos
 
-Once migraciones en `db/migrations/`: `001_init`, `002_user_erasure`, `003_auth`, `004_coffees_messages`, `005_qr_nfc`, `006_roles`, `007_connection_requests`, `008_graph_role`, `009_user_photos`, `010_capacity_surveys_topics` y `011_email_ai_compliance`.
+Doce migraciones en `db/migrations/`: `001_init`, `002_user_erasure`, `003_auth`, `004_coffees_messages`, `005_qr_nfc`, `006_roles`, `007_connection_requests`, `008_graph_role`, `009_user_photos`, `010_capacity_surveys_topics`, `011_email_ai_compliance` y `012_mission_goals_questions`.
 
 ```mermaid
 erDiagram
@@ -492,7 +661,7 @@ erDiagram
 - **Purga controlada:** vencida la retención (`CONSENT_RETENTION_DAYS`), `POST /api/admin/consents/purge` o `npm run consents:purge -- --execute --reason "…"` borran las cadenas **completas** de titulares cuyo registro entero está desvinculado y es anterior al corte. En la misma transacción se inserta primero la fila de `consent_purges` y después se borra. El trigger de solo inserción no se desactiva: solo deja borrar filas desvinculadas del titular que la transacción autorizó con `set_config('knet.consent_purge', <subject_id>, true)`; cualquier otro `DELETE` sigue fallando.
 - **Correo:** los enlaces llevan el token en el fragmento (`#verify=`, `#reset=`), que el navegador no envía a ningún servidor ni aparece en los logs. Si LinkedIn entrega un correo verificado que coincide con una cuenta con contraseña y correo **sin verificar**, se vincula, pero se le quita la contraseña y se cierran sus sesiones: así nadie puede registrar de antemano el correo de otra persona y quedarse con acceso a su cuenta.
 - **Niveles:** `floor(xp / 500) + 1`, con 5 como máximo (`src/lib/levels.js`), igual que el frontend.
-- **Cambios de esquema:** agrega `db/migrations/012_<descripcion>.sql` (o el siguiente número). Nunca edites una migración ya aplicada, y escríbelas **aditivas**: en producción la API nueva y la migración se despliegan a la vez.
+- **Cambios de esquema:** agrega `db/migrations/013_<descripcion>.sql` (o el siguiente número). Nunca edites una migración ya aplicada, y escríbelas **aditivas**: en producción la API nueva y la migración se despliegan a la vez.
 
 ---
 
@@ -548,30 +717,6 @@ docker run -p 4000:4000 --env-file .env.production knet-api
 - Mínimo en producción: `NODE_ENV=production`, `DATABASE_URL` con SSL (`?sslmode=require` y `DATABASE_SSL`), `CORS_ORIGIN` con el dominio del frontend, `JWT_SECRET`, `TRUST_PROXY=1` detrás del balanceador y, si se usan, las de LinkedIn, IA y tótems. `LINKEDIN_REDIRECT_URI` debe apuntar al dominio público de la API.
 - El frontend se construye con `VITE_API_URL` = URL pública de la API, y ese origen va en `CORS_ORIGIN`.
 - Sirve en Render, Railway, Fly.io, Cloud Run, Azure Container Apps… con un PostgreSQL 16 gestionado.
-
----
-
-## Hoja de ruta
-
-- [x] Cuentas con contraseña, JWT con refresh rotatorio y Sign In with LinkedIn (OIDC).
-- [x] Re-aceptación legal y cadena de consentimientos con derecho de supresión.
-- [x] IA con Claude: Concierge (RAG con la agenda personalizada), Simulador y Dossier.
-- [x] Agenda personalizada por industria para todos los eventos y días.
-- [x] Cafés 1:1, chat directo, QR dinámico y check-in NFC.
-- [x] Tiempo real (SSE) con reanudación y LISTEN/NOTIFY.
-- [x] Docker, CI, despliegue en Vercel + Neon y migraciones automáticas.
-- [x] Roles de organizador y API para crear, configurar y publicar eventos (`/api/admin/*`).
-- [x] Verificación de correo y recuperación de contraseña (Resend por API HTTP; enlaces de un solo uso guardados como SHA-256).
-- [ ] Verificar un dominio propio en Resend para que los correos lleguen a todos los usuarios (hoy, en el MVP, solo a la cuenta del equipo).
-- [x] Endpoint de administración para que el Responsable consulte y exporte el registro de consentimientos de todos los usuarios (`/api/admin/consents`).
-- [x] Purga controlada y auditada de los consentimientos desvinculados al vencer el periodo de retención.
-- [x] Avatar validado por usuario y foto de perfil subida (`PUT /api/me/photo`).
-- [x] Guardar en la base el chat del Concierge, las notificaciones y las recompensas reclamadas del avatar.
-- [ ] Importar cargo y empresa de LinkedIn: **descartado por ahora** (ver la decisión abajo).
-
-> **Decisión: cargo y empresa de LinkedIn (knet-backend#19).** *Sign In with LinkedIn using OpenID Connect*, el único producto de autoservicio, solo entrega en `/v2/userinfo` `sub`, `name`, `given_name`, `family_name`, `picture`, `locale`, `email` y `email_verified`. El cargo y la empresa salen de las posiciones del perfil, y las API que las exponen exigen aprobación como partner de LinkedIn o están limitadas a casos y regiones concretos: no hay un scope que KNET pueda pedir hoy. Decisión: el usuario sigue escribiendo cargo y empresa en el onboarding (quedan como `manual` en `field_sources`), y se vuelve a evaluar si Accenture consigue acceso de partner. El flujo ya guarda qué campos autorizó el usuario (`autorizacion_linkedin`), así que importar más no cambiaría el registro de consentimientos.
-
-> Las cuentas demo son compartidas, así que `DELETE /api/me` las rechaza a propósito. Con el login real ya no se usan fuera de desarrollo.
 
 ---
 
