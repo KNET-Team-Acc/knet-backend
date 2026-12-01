@@ -115,14 +115,32 @@ const ckBad = await check("check-in con token inventado → 400", "POST", "/api/
 if (ckBad?.error !== "invalid_checkin") { failed++; console.log("    ✗ debería ser invalid_checkin"); }
 await check("check-in sin código ni token → 400", "POST", "/api/me/checkins", {}, [400]);
 
-await check("misiones", "GET", "/api/me/missions");
-await check("completar misión", "POST", "/api/me/missions/energia-m0/complete", undefined, [201, 409]);
+// Misiones verificables (knet-frontend#71): solo se completan con la evidencia real de la acción
+const msList = await check("misiones", "GET", "/api/me/missions");
+const m0 = msList?.missions?.find((m) => m.code === "energia-m0");
+if (!m0?.goal || m0.goal.t !== "checkin" || m0?.progress?.met !== true) { failed++; console.log(`    ✗ energia-m0 debería traer su goal y estar cumplida tras el check-in de and:0:1: ${JSON.stringify(m0)}`); }
+if (msList?.missions?.some((m) => ["c0", "c2", "c4", "c5", "energia-m1"].includes(m.code))) { failed++; console.log("    ✗ las misiones retiradas (tótem, stands, quiz) no deberían salir"); }
+await check("completar misión con su check-in hecho", "POST", "/api/me/missions/energia-m0/complete", undefined, [201, 409]);
+const unmet = await check("misión de pregunta sin preguntar → 422", "POST", "/api/me/missions/energia-m3/complete", undefined, [422, 409]);
+if (unmet?.error && unmet.error !== "mission_unmet" && unmet.error !== "conflict") { failed++; console.log("    ✗ debería ser mission_unmet"); }
+if (unmet?.error === "mission_unmet" && unmet?.progress?.need !== 1) { failed++; console.log("    ✗ mission_unmet debería traer progress"); }
+await check("pregunta demasiado corta → 400", "POST", "/api/me/questions", { sessionCode: "and:0:2", text: "?" }, [400]);
+await check("pregunta en una sesión inexistente → 404", "POST", "/api/me/questions", { sessionCode: "and:0:9", text: "¿Existe esta sesión?" }, [404]);
+await check("pregunta con campos de más → 400", "POST", "/api/me/questions", { sessionCode: "and:0:2", text: "¿Hola?", speaker: "x" }, [400]);
+const qq = await check("pregunta en el panel de mantenimiento predictivo", "POST", "/api/me/questions", { sessionCode: "and:0:2", text: "¿Qué datos mínimos necesita un piloto de mantenimiento predictivo?" }, [201]);
+if (qq?.question?.sessionCode !== "and:0:2" || qq?.question?.eventId !== "and") { failed++; console.log("    ✗ la pregunta debería quedar en and:0:2"); }
+const myQs = await check("mis preguntas del evento", "GET", "/api/me/questions?eventId=and");
+if (!myQs?.questions?.some((x) => x.id === qq?.question?.id)) { failed++; console.log("    ✗ la pregunta debería salir en mis preguntas"); }
+await check("completar la misión de pregunta", "POST", "/api/me/missions/energia-m3/complete", undefined, [201, 409]);
+await check("misión ya completada → 409", "POST", "/api/me/missions/energia-m3/complete", undefined, [409]);
 await check("misión de otra industria", "POST", "/api/me/missions/tech-m0/complete", undefined, [404]);
 
 await check("evento retirado (bog)", "POST", "/api/me/registrations/bog", undefined, [404]);
 // Sin inscripción en edu (se borra la de una corrida anterior) el check-in se rechaza
 await check("cancelar inscripción previa en edu", "DELETE", "/api/me/registrations/edu", undefined, [204, 404]);
 await check("check-in sin inscripción", "POST", "/api/me/checkins", { sessionCode: "edu:0:0" }, [403]);
+const qNoReg = await check("pregunta sin inscripción → 403", "POST", "/api/me/questions", { sessionCode: "edu:0:0", text: "¿Puedo preguntar sin inscribirme?" }, [403]);
+if (qNoReg?.error !== "not_registered") { failed++; console.log("    ✗ debería ser not_registered"); }
 // Inscribirse en los eventos reales (adc no: el smoke nunca inscribe ahí, ver «dossier sin inscripción»)
 for (const id of ["and", "ais"]) await check(`inscribirse en ${id}`, "POST", `/api/me/registrations/${id}`, undefined, [200, 201]);
 await check("inscribirse en edu", "POST", "/api/me/registrations/edu", undefined, [200, 201]);
@@ -727,8 +745,9 @@ userId = demoId;
   await check("inscribirse en el evento creado", "POST", `/api/me/registrations/${evId}`, undefined, [201]);
   const myMs = await check("mis misiones incluyen la del evento", "GET", "/api/me/missions");
   if (!myMs?.missions?.some((m) => m.code === mi.mission.code && m.kind === "event" && m.eventId === evId)) { failed++; console.log("    ✗ la misión del evento debería salir para el inscrito"); }
-  const done = await check("completar la misión del evento", "POST", `/api/me/missions/${mi.mission.code}/complete`, undefined, [201]);
-  if (done?.xpAwarded !== 120) { failed++; console.log("    ✗ la misión del evento debería sumar 120 XP"); }
+  // Misión «presencial» del panel: exige un check-in en una charla del evento (knet-frontend#71)
+  const evUnmet = await check("misión presencial sin check-in → 422", "POST", `/api/me/missions/${mi.mission.code}/complete`, undefined, [422]);
+  if (evUnmet?.error !== "mission_unmet") { failed++; console.log("    ✗ debería ser mission_unmet"); }
   // Check-in con QR firmado (knet-backend#44): el código predecible ya no basta en una charla del panel
   const noTok = await check("check-in solo con el código de una charla creada → 400", "POST", "/api/me/checkins", { sessionCode: `${evId}:0:0` }, [400]);
   if (noTok?.error !== "checkin_token_required") { failed++; console.log("    ✗ debería ser checkin_token_required"); }
@@ -755,6 +774,8 @@ userId = demoId;
   const okCk = await check("check-in con el QR firmado de la charla", "POST", "/api/me/checkins", { sessionCode: `${evId}:0:0`, token: t00, method: "qr" }, [201]);
   if (okCk?.xpAwarded !== 40 || okCk?.checkin?.sessionCode !== `${evId}:0:0`) { failed++; console.log("    ✗ el check-in firmado debería sumar 40 XP"); }
   await check("mismo QR otra vez → 409 (XP una sola vez)", "POST", "/api/me/checkins", { token: t00 }, [409]);
+  const done = await check("completar la misión presencial tras el check-in firmado", "POST", `/api/me/missions/${mi.mission.code}/complete`, undefined, [201]);
+  if (done?.xpAwarded !== 120) { failed++; console.log("    ✗ la misión del evento debería sumar 120 XP"); }
 
   // Aforo, bloqueo al llenarse, inscritos, encuestas y varios temas por charla (knet-backend#27)
   const att2 = await legalUser("Asistente2", "attendee"), att3 = await legalUser("Asistente3", "attendee"), att4 = await legalUser("Asistente4", "attendee");
@@ -867,7 +888,8 @@ userId = demoId;
   const admReg = await check("admin no se inscribe a eventos", "POST", "/api/me/registrations/and", undefined, [403]);
   const admQr = await check("admin no tiene QR de asistente", "GET", "/api/me/qr-token", undefined, [403]);
   const admScan = await check("admin no escanea credenciales", "POST", "/api/me/connections/scan", { token: "x" }, [403]);
-  if ([admReg, admQr, admScan].some((r) => r?.error !== "admin_account")) { failed++; console.log("    ✗ debería ser admin_account"); }
+  const admAsk = await check("admin no pregunta en sesiones", "POST", "/api/me/questions", { sessionCode: "and:0:0", text: "¿Pregunta de admin?" }, [403]);
+  if ([admReg, admQr, admScan, admAsk].some((r) => r?.error !== "admin_account")) { failed++; console.log("    ✗ debería ser admin_account"); }
 
   userId = orgA;
   await check("despublicar", "POST", `/api/admin/events/${evId}/unpublish`);

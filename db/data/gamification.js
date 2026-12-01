@@ -33,7 +33,17 @@ export const ACTIONS = {
     energia: ["Priorizar 2 activos críticos para gemelo digital", "Conectar alertas predictivas a órdenes de trabajo", "Mapear proveedores de nivel 2 en la cadena"]
   };
 
-export const COMMON_M = [["nfc", "Toca el tótem NFC del Hub de Innovación", "Check-in físico", 100], ["msg", "Deja una pregunta al ponente del keynote", "Participación en vivo", 120], ["compass", "Visita 3 stands del pabellón de IA", "Exploración", 130], ["star", "Califica una sesión a la que asististe", "Feedback", 50], ["quiz", "Quiz relámpago: tendencias 2027", "3 preguntas · 1 min", 80], ["users", "Intercambia contacto NFC con un match", "Networking", 150]];
+/**
+ * Misiones comunes (knet-frontend#71). Cada una se cumple con una acción real de la app y se verifica en el
+ * servidor (goal, ver src/lib/engine/missions-core.js). code es estable: una misión que cambia de sentido
+ * recibe un código nuevo (c0, c2, c4 y c5 se retiraron: tótem del Hub, stands, quiz e intercambio NFC simulados).
+ */
+export const COMMON_M = [
+    { code: "c7", icon: "qr", title: "Haz check-in en el keynote", sub: "Check-in a la sesión", xp: 100, goal: { t: "checkin", kind: "Keynote" } },
+    { code: "c1", icon: "msg", title: "Deja una pregunta al ponente del keynote", sub: "Participación en vivo", xp: 120, goal: { t: "question", kind: "Keynote" } },
+    { code: "c3", icon: "star", title: "Califica una sesión a la que asististe", sub: "Feedback", xp: 50, goal: { t: "survey", attended: true } },
+    { code: "c6", icon: "users", title: "Conecta con un asistente escaneando su QR", sub: "Networking", xp: 150, goal: { t: "conn", source: "qr" } }
+  ];
 
 export const FRAMES = [
     { id: "neon", name: "Marco Neón Cyber", xp: 300, desc: "Anillo de luz cian y violeta que gira." },

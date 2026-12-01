@@ -138,6 +138,7 @@ router.delete("/", async (req, res) => {
               (SELECT count(*) FROM user_photos WHERE user_id = $1)::int AS photos,
               (SELECT count(*) FROM event_surveys WHERE user_id = $1)::int AS surveys,
               (SELECT count(*) FROM concierge_messages WHERE user_id = $1)::int AS "conciergeMessages",
+              (SELECT count(*) FROM session_questions WHERE user_id = $1)::int AS "questions",
               (SELECT count(*) FROM notifications WHERE user_id = $1)::int AS notifications,
               (SELECT count(*) FROM avatar_rewards WHERE user_id = $1)::int AS rewards,
               (SELECT count(*) FROM refresh_tokens WHERE user_id = $1)::int AS "refreshTokens"`, [u.id]);

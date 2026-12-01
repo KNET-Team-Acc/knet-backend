@@ -142,25 +142,29 @@ async function seedSessions(c) {
 
 async function seedMissions(c) {
   const rows = [];
+  // Códigos explícitos y objetivo verificable (goal) desde knet-frontend#71: quitar una misión no desplaza las demás
   for (const [ind, d] of Object.entries(IND)) {
-    d.missions.forEach(([icon, title, subtitle, xp], i) =>
-      rows.push({ code: `${ind}-m${i}`, kind: "industry", industry: ind, icon, title, subtitle, xp, tags: [], sort: i }));
+    d.missions.forEach((m, i) => rows.push({ ...m, kind: "industry", industry: ind, tags: [], sort: i }));
   }
-  COMMON_M.forEach(([icon, title, subtitle, xp], i) =>
-    rows.push({ code: `c${i}`, kind: "common", industry: null, icon, title, subtitle, xp, tags: [], sort: i }));
+  COMMON_M.forEach((m, i) => rows.push({ ...m, kind: "common", industry: null, tags: [], sort: i }));
   GROUP_M.forEach((g, i) =>
-    rows.push({ code: g.id, kind: "group", industry: null, icon: g.ico, title: g.title, subtitle: g.sub, xp: g.xp, tags: g.tags, sort: i }));
+    rows.push({ code: g.id, kind: "group", industry: null, icon: g.ico, title: g.title, sub: g.sub, xp: g.xp, tags: g.tags, goal: null, sort: i }));
 
   for (const m of rows) {
     await c.query(
-      `INSERT INTO missions (code, kind, industry, icon, title, subtitle, xp, tags, sort_order)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+      `INSERT INTO missions (code, kind, industry, icon, title, subtitle, xp, tags, sort_order, goal)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
        ON CONFLICT (code) DO UPDATE SET kind = EXCLUDED.kind, industry = EXCLUDED.industry, icon = EXCLUDED.icon,
          title = EXCLUDED.title, subtitle = EXCLUDED.subtitle, xp = EXCLUDED.xp, tags = EXCLUDED.tags,
-         sort_order = EXCLUDED.sort_order`,
-      [m.code, m.kind, m.industry, m.icon, m.title, m.subtitle, m.xp, m.tags, m.sort]);
+         sort_order = EXCLUDED.sort_order, goal = EXCLUDED.goal`,
+      [m.code, m.kind, m.industry, m.icon, m.title, m.sub, m.xp, m.tags, m.sort, m.goal ? JSON.stringify(m.goal) : null]);
     bump("missions");
   }
+  // Retira las misiones del catálogo que ya no existen (tótem, stands, quiz…): su progreso se va en cascada,
+  // pero la XP ganada queda en xp_ledger (solo inserción). Las del panel (kind 'event') no se tocan.
+  const { rowCount } = await c.query(
+    "DELETE FROM missions WHERE kind IN ('common', 'industry', 'group') AND NOT (code = ANY($1))", [rows.map((m) => m.code)]);
+  if (rowCount) console.log(`  misiones retiradas: ${rowCount}`);
 }
 
 /* Fixtures: matches ficticios por industria y asistentes simulados del QR (db/fixtures/demo.js) */

@@ -368,8 +368,9 @@ La cuenta admin es de gestión, no de asistente: `POST /api/me/registrations/:id
 | GET | `/api/topics` | Temas sugeridos para las charlas, sin sesión (`?q=texto`, `?limit=`): catálogo base + temas de los eventos y charlas publicados |
 | GET | `/api/me/checkins` | Mis check-ins (`?eventId=`) |
 | POST | `/api/me/checkins` | `{ sessionCode?, token?, method?: "qr"\|"nfc"\|"manual" }`: +40 XP una vez por sesión. `token` = QR firmado de la sala (`knetc1.<evento:día:slot>.<firma>`, knet-backend#44); con `sessionCode` y `token`, el QR debe ser de esa charla. Las charlas de **eventos del panel** exigen el token: sin él, 400 `checkin_token_required`. Las del **catálogo** (agenda recomendada por la IA, sin QR oficial) siguen con solo `sessionCode`. 400 `invalid_checkin` (token mal formado o alterado, o token para un evento del catálogo), `wrong_session` (QR de otra charla del evento), `wrong_event` (QR de otro evento). 403 si no está inscrito, 409 si ya hizo check-in |
-| GET | `/api/me/missions` | Misiones de mi industria, comunes, grupales y las de los eventos en los que estoy inscrito (`kind: "event"`, con `eventId`), con su estado |
-| POST | `/api/me/missions/:code/complete` | Completa la misión y suma su XP |
+| GET | `/api/me/missions` | Misiones de mi industria, comunes, grupales y las de los eventos en los que estoy inscrito (`kind: "event"`, con `eventId`), con su estado, su objetivo (`goal`) y su avance real (`progress: { met, cur, need }`) |
+| POST | `/api/me/missions/:code/complete` | Verifica la evidencia real (check-in, pregunta, calificación, café o conexión) y, si se cumple, completa la misión y suma su XP. Si falta: 422 `mission_unmet` con `progress` |
+| GET / POST | `/api/me/questions` | Mis preguntas (`?eventId=`) / `{ sessionCode, text (3–500) }` → pregunta en una sesión de un evento en el que estoy inscrito (403 `not_registered`; admin 403 `admin_account`; 20 por sesión) |
 | GET | `/api/me/dossiers` | Todos mis dossiers |
 | GET / POST | `/api/me/dossiers/:eventId` | Lee o genera el dossier. `POST { ideas?, plan?, notes? }`; sesiones, contactos y XP los calcula el servidor |
 
@@ -476,7 +477,7 @@ erDiagram
 | **Panel** | `concierge_messages` (historial del AI Concierge), `notifications` (centro de notificaciones, `client_id` único por usuario) y `avatar_rewards` (marcos y estilos reclamados) |
 | **Cumplimiento** | `consent_purges` (auditoría de las purgas, solo inserción) |
 | **Catálogo** | `industries`, `events` (`owner_id` y `status` `draft`\|`published` para los creados en el panel), `event_days`, `speakers` y `sessions` (`code` = `evento:día:slot`, como en el frontend; `speaker` = ponente) |
-| **Progreso** | `registrations`, `checkins` (con `totem_id` si fue por NFC), `missions` (`kind: "event"` + `event_id` para las de un evento), `mission_progress` y `xp_ledger` (cada XP queda registrado y no se puede sumar dos veces; `users.xp` guarda el total) |
+| **Progreso** | `registrations`, `checkins` (con `totem_id` si fue por NFC), `missions` (`kind: "event"` + `event_id` para las de un evento; `goal` = objetivo verificable), `mission_progress`, `session_questions` y `xp_ledger` (cada XP queda registrado y no se puede sumar dos veces; `users.xp` guarda el total) |
 | **Red** | `contacts` (matches por industria y asistentes de `SUMMIT_POOL`) y `connections`, que apuntan a un contacto (`contact_id`) o a otro usuario (`peer_user_id`); entre usuarios reales hay dos filas espejo |
 | **Cafés y chat** | `coffees` (`invitee_id` NULL si el invitado es del catálogo) y `messages` (un hilo entre usuarios reales reúne las dos filas espejo) |
 | **QR/NFC** | `qr_nonces`: cada token QR se usa una vez y se purga al caducar |
