@@ -1,6 +1,6 @@
 /**
  * /api/admin/events · panel de creador de eventos (knet-backend#18, knet-frontend#21).
- * Solo organizer y admin (requireRole en src/routes/admin/index.js). Un organizer solo ve y edita sus
+ * Solo admin (requireRole en src/routes/admin/index.js; antes también organizer, de ahí la propiedad por owner_id). Un organizer solo ve y edita sus
  * eventos (events.owner_id); un admin, todos (incluidos los del catálogo sembrado, owner_id NULL).
  * Los eventos nacen como borrador (status draft) y solo salen en GET /api/events al publicarlos.
  */

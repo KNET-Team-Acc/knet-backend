@@ -296,9 +296,9 @@ curl -X POST http://localhost:4000/api/me/checkins -H "Content-Type: application
 </details>
 
 <details>
-<summary><b>Panel de creador de eventos (organizer / admin)</b></summary>
+<summary><b>Panel de creador de eventos (solo admin)</b></summary>
 
-Solo cuentas con `accountRole` `organizer` o `admin` (`npm run user:role`). Sin rol: 403 `forbidden_role`; sin sesión: 401. Un organizador solo ve y edita sus eventos (403 `not_owner`); un admin ve y edita los de todos los organizadores. Los del catálogo sembrado son de solo lectura (409 `catalog_event`), porque `db:seed` los reescribe en cada despliegue. Los errores de validación son 400 `validation_error` con `issues[]` en español.
+Solo la cuenta con `accountRole` `admin` (`npm run user:role`; knet-frontend#65). Cualquier otro rol, también `organizer`: 403 `forbidden_role`; sin sesión: 401. El admin ve los que creó y, con `?all=1`, los de todos (con su dueño); los edita todos. La regla de propiedad (403 `not_owner`) solo aplicaría a un rol sin permisos de admin y hoy no se alcanza. Los del catálogo sembrado son de solo lectura (409 `catalog_event`), porque `db:seed` los reescribe en cada despliegue. Los errores de validación son 400 `validation_error` con `issues[]` en español.
 
 La cuenta admin es de gestión, no de asistente: `POST /api/me/registrations/:id`, `GET /api/me/qr-token`, `POST /api/me/connections/scan`, `GET /api/me/attendees`, `GET /api/me/network` y las solicitudes con `peerUserId` le responden 403 `admin_account` (no cuenta como inscrita ni aparece en la red ni en el directorio de nadie).
 

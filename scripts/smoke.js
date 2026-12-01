@@ -646,7 +646,8 @@ userId = demoId;
   const legalUser = async (name, role) => (await sql(
     `INSERT INTO users (email, name, industry, role, company, legal_version, account_role) VALUES ($1, $2, 'tech', 'Producer', 'KNET Smoke', $3, $4) RETURNING id`,
     [`smoke.${name.toLowerCase()}.${Date.now()}@knet.local`, `Smoke ${name}`, LEGAL_V, role])).rows[0].id;
-  const orgA = await legalUser("OrgA", "organizer"), orgB = await legalUser("OrgB", "organizer"), att = await legalUser("Asistente", "attendee");
+  // knet-frontend#65: solo la cuenta admin gestiona eventos. orgA = admin que crea; orgB = cuenta organizer (ya sin permisos)
+  const orgA = await legalUser("AdmA", "admin"), orgB = await legalUser("OrgB", "organizer"), att = await legalUser("Asistente", "attendee");
   const adm = await legalUser("Admin", "admin");
   token = null;
   userId = att;
@@ -657,8 +658,8 @@ userId = demoId;
   token = null;
 
   userId = orgA;
-  const meOrg = await check("perfil del organizador", "GET", "/api/me");
-  if (meOrg?.user?.accountRole !== "organizer") { failed++; console.log("    ✗ /api/me debería traer accountRole organizer"); }
+  const meOrg = await check("perfil de la cuenta admin", "GET", "/api/me");
+  if (meOrg?.user?.accountRole !== "admin") { failed++; console.log("    ✗ /api/me debería traer accountRole admin"); }
   const badEv = await check("crear evento sin nombre válido", "POST", "/api/admin/events", { name: "x", city: "Cali" }, [400]);
   if (!badEv?.issues?.some((i) => i.path === "name" && /al menos 3/.test(i.message))) { failed++; console.log("    ✗ el error de validación debería estar en español"); }
   const created = await check("crear borrador", "POST", "/api/admin/events",
@@ -698,10 +699,12 @@ userId = demoId;
   await check("misión con XP fuera de rango → 400", "POST", `/api/admin/events/${evId}/missions`, { type: "quiz", title: "Demasiada XP", xp: 9999 }, [400]);
 
   userId = orgB;
-  await check("otro organizador no lo ve", "GET", `/api/admin/events/${evId}`, undefined, [403]);
-  const notOwner = await check("otro organizador no lo edita", "PATCH", `/api/admin/events/${evId}`, { name: "Robado" }, [403]);
-  if (notOwner?.error !== "not_owner") { failed++; console.log("    ✗ debería ser not_owner"); }
-  await check("otro organizador no lo borra", "DELETE", `/api/admin/events/${evId}`, undefined, [403]);
+  await check("una cuenta organizer no lo ve", "GET", `/api/admin/events/${evId}`, undefined, [403]);
+  const notOwner = await check("una cuenta organizer no lo edita", "PATCH", `/api/admin/events/${evId}`, { name: "Robado" }, [403]);
+  if (notOwner?.error !== "forbidden_role") { failed++; console.log("    ✗ debería ser forbidden_role"); }
+  await check("una cuenta organizer no lo borra", "DELETE", `/api/admin/events/${evId}`, undefined, [403]);
+  const orgNew = await check("una cuenta organizer no crea eventos", "POST", "/api/admin/events", { name: "Evento de organizer", city: "Cali" }, [403]);
+  if (orgNew?.error !== "forbidden_role") { failed++; console.log("    ✗ crear como organizer debería ser forbidden_role"); }
 
   userId = orgA;
   const pub = await check("publicar", "POST", `/api/admin/events/${evId}/publish`);
@@ -752,18 +755,18 @@ userId = demoId;
   if (race.join() !== "201,409") { failed++; console.log(`✗ dos inscripciones por la última plaza deberían dar 201 y 409: ${race}`); }
   else console.log("✓ 201/409 POST   /api/me/registrations/:id  carrera por la última plaza");
   const regs = await check("inscritos del evento", "GET", `/api/admin/events/${evId}/registrations?limit=2`);
-  if (regs?.total !== 3 || regs?.capacity !== 3 || regs?.full !== true || regs?.registrations?.length !== 2 || regs.registrations[0].name !== "Smoke Asistente" || "email" in regs.registrations[0]) {
+  if (regs?.total !== 3 || regs?.capacity !== 3 || regs?.full !== true || regs?.registrations?.length !== 2 || regs.registrations[0].name !== "Smoke Asistente" || !regs.registrations[0].email) {
     failed++; console.log(`    ✗ la lista de inscritos no es la esperada: ${JSON.stringify(regs && { t: regs.total, c: regs.capacity, n: regs.registrations?.length })}`);
   }
   const regs2 = await check("inscritos, página 2", "GET", `/api/admin/events/${evId}/registrations?limit=2&offset=2`);
   if (regs2?.registrations?.length !== 1) { failed++; console.log("    ✗ la segunda página debería tener 1 inscrito"); }
-  // El correo solo lo ve el admin (responsable del tratamiento); el organizador no
+  // El correo lo ve el admin (responsable del tratamiento), también uno que no creó el evento
   userId = adm;
   const regsAdm = await check("el admin ve el correo de los inscritos", "GET", `/api/admin/events/${evId}/registrations`);
   if (!regsAdm?.registrations?.every((r) => /@knet\.local$/.test(r.email ?? ""))) { failed++; console.log("    ✗ el admin debería recibir el correo de cada inscrito"); }
   userId = orgB;
-  const regsOther = await check("otro organizador no ve los inscritos", "GET", `/api/admin/events/${evId}/registrations`, undefined, [403]);
-  if (regsOther?.error !== "not_owner") { failed++; console.log("    ✗ debería ser not_owner"); }
+  const regsOther = await check("una cuenta organizer no ve los inscritos", "GET", `/api/admin/events/${evId}/registrations`, undefined, [403]);
+  if (regsOther?.error !== "forbidden_role") { failed++; console.log("    ✗ debería ser forbidden_role"); }
   userId = att;
   await check("un asistente no ve los inscritos", "GET", `/api/admin/events/${evId}/registrations`, undefined, [403]);
 
@@ -815,18 +818,18 @@ userId = demoId;
 
   // Admin: ve los eventos de todos los organizadores (con su dueño) y los del catálogo (solo lectura)
   userId = orgB;
-  const onlyMine = await check("un organizador con ?all=1 solo ve los suyos", "GET", "/api/admin/events?all=1");
-  if (onlyMine?.events?.some((e) => e.id === evId || e.catalog)) { failed++; console.log("    ✗ ?all=1 solo aplica a los admin"); }
+  const onlyMine = await check("una cuenta organizer no lista eventos ni con ?all=1", "GET", "/api/admin/events?all=1", undefined, [403]);
+  if (onlyMine?.error !== "forbidden_role") { failed++; console.log("    ✗ debería ser forbidden_role"); }
   userId = adm;
   const all = await check("admin: todos los eventos", "GET", "/api/admin/events?all=1");
   const other = all?.events?.find((e) => e.id === evId), cat = all?.events?.find((e) => e.id === "and");
-  if (other?.owner?.name !== "Smoke OrgA" || other?.catalog !== false || cat?.catalog !== true || cat?.owner !== null) {
-    failed++; console.log("    ✗ el admin debería ver el evento de OrgA con su dueño y los del catálogo marcados");
+  if (other?.owner?.name !== "Smoke AdmA" || other?.catalog !== false || cat?.catalog !== true || cat?.owner !== null) {
+    failed++; console.log("    ✗ el admin debería ver el evento de AdmA con su dueño y los del catálogo marcados");
   }
   const admMine = await check("admin sin ?all: solo los suyos", "GET", "/api/admin/events");
   if (admMine?.events?.length !== 0) { failed++; console.log("    ✗ sin ?all=1 el admin solo ve los que creó"); }
   const admEdit = await check("admin edita el evento de otro organizador", "PATCH", `/api/admin/events/${evId}`, { venueName: "Centro de eventos (editado por admin)" });
-  if (admEdit?.event?.venueName !== "Centro de eventos (editado por admin)" || admEdit?.event?.owner?.name !== "Smoke OrgA") { failed++; console.log("    ✗ la edición del admin debería guardarse sin cambiar el dueño"); }
+  if (admEdit?.event?.venueName !== "Centro de eventos (editado por admin)" || admEdit?.event?.owner?.name !== "Smoke AdmA") { failed++; console.log("    ✗ la edición del admin debería guardarse sin cambiar el dueño"); }
   await check("admin agrega una charla a ese evento", "POST", `/api/admin/events/${evId}/sessions`, { day: 1, time: "11:00", kind: "Charla", title: "Charla agregada por el admin" }, [201]);
   await check("admin lee un evento del catálogo", "GET", "/api/admin/events/and");
   const catEdit = await check("admin no edita el catálogo sembrado", "PATCH", "/api/admin/events/and", { name: "Cambiado" }, [409]);
@@ -842,7 +845,8 @@ userId = demoId;
   userId = att;
   await check("despublicado → 404 en el catálogo", "GET", `/api/events/${evId}`, undefined, [404]);
   userId = orgA;
-  await check("un organizador no borra el catálogo sembrado", "DELETE", "/api/admin/events/and", undefined, [403]);
+  const catDel = await check("ni el admin borra el catálogo sembrado", "DELETE", "/api/admin/events/and", undefined, [409]);
+  if (catDel?.error !== "catalog_event") { failed++; console.log("    ✗ debería ser catalog_event"); }
   await check("borrar el evento", "DELETE", `/api/admin/events/${evId}`, undefined, [204]);
   await check("evento borrado → 404", "GET", `/api/admin/events/${evId}`, undefined, [404]);
   for (const id of [att, orgA, orgB, adm]) { userId = id; await check("limpiar usuario de prueba", "DELETE", "/api/me"); }
