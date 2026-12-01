@@ -17,7 +17,7 @@ import { EventEmitter } from "node:events";
 import pg from "pg";
 import { config } from "../config.js";
 
-export const EVENT_TYPES = ["connection.request", "connection.accepted", "connection.removed", "message.new", "coffee.updated", "notification.new", "notification.read"];
+export const EVENT_TYPES = ["connection.request", "connection.accepted", "connection.removed", "message.new", "coffee.updated", "notification.new", "notification.read", "question.created"];
 const CHANNEL = "knet_events";
 const REPLAY_MAX = 100;
 const REPLAY_TTL_MS = 5 * 60_000;

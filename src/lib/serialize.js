@@ -124,6 +124,7 @@ export const toMission = (m) => ({
   xp: m.xp,
   tags: m.tags,
   eventId: m.event_id ?? null,
+  goal: m.goal ?? null,
   completed: Boolean(m.completed_at),
   completedAt: m.completed_at ?? null,
 });
