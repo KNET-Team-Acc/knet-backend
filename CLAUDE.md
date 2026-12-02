@@ -17,6 +17,7 @@ API REST de KNET. Express 5 + PostgreSQL 16 (Docker, host **5433** → contenedo
 - `npm test` — pruebas unitarias (`node --test`, `test/**/*.test.js`; sin BD ni red).
 - `npm run test:ai` — `/api/ai/*` con el proveedor simulado (no gasta tokens; solo necesita la BD).
 - `npm run test:stream` — SSE de `/api/me/stream` (solo necesita la BD; `EVENTS_PG_NOTIFY=true` prueba LISTEN/NOTIFY).
+- `npm run test:load` — prueba de carga con flujos reales (registro/login, catálogo, inscripción, agenda, check-in, directorio, misiones, ranking, conexión y chat en vivo por SSE) contra la API en marcha (`API_URL`). `USERS`, `CONCURRENCY`, `SETUP_CONCURRENCY`, `EVENT_ID` (`and`), `MESSAGES`, `LOGIN=0` (sesión guardada: renueva en vez de hacer login; sin eso, con 150+ a la vez la ola de bcrypt satura el servidor), `KEEP=1`, `OUT=<json>`. Arranca la API con `AUTH_RATE_LIMIT=100000` y usa una base desechable (`knet_load`): borra sus cuentas `load.*` pero los consentimientos quedan desvinculados. Metas: p95 < 1000 ms sin registro/login, disponibilidad ≥ 99,5 %, chat en vivo p95 < 2000 ms.
 - `npm run test:linkedin` — flujo OAuth de LinkedIn con los endpoints de LinkedIn simulados (solo necesita la BD).
 - `npm run test:email` — verificación de correo y recuperación de contraseña con el transporte simulado (`setTransport()` de `src/lib/mailer.js`; solo necesita la BD).
 - `npm run test:compliance` — registro de consentimientos del admin y purga (solo necesita la BD).
